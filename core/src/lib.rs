@@ -1,0 +1,48 @@
+//! # myboard-core
+//!
+//! Everything in myBoard that isn't drawing pixels or posting OS key events, as pure functions
+//! over plain data, so every app (iPhone, iPad, Duo, the Mac/Windows/Linux hosts) shares one
+//! tested implementation.
+//!
+//! | module       | what it does                                                         |
+//! |--------------|----------------------------------------------------------------------|
+//! | [`keys`]     | every key: its name in board files, HID usage, what it types         |
+//! | [`geometry`] | points, sizes, rectangles                                            |
+//! | [`dsl`]      | reads board files (`style/boards/*.toml`) into [`dsl::Board`]        |
+//! | [`theme`]    | reads theme files (`style/themes/*.toml`) into [`theme::Theme`]      |
+//! | [`reach`]    | which characters a board can type                                    |
+//! | [`layout`]   | (board, screen, reserved areas) -> a rectangle per key               |
+//! | [`input`]    | the touch reducer: (state, touch) -> (new state, messages to send)   |
+//! | [`protocol`] | the wire format between phone and host, as bytes                     |
+//! | [`pairing`]  | 6-digit code -> shared key, and the proofs both ends exchange        |
+//!
+//! ## A note on style (for readers new to Rust)
+//!
+//! Nothing here keeps hidden state or does I/O. Each module is data types plus functions that
+//! take values and return new values. Where a function body uses `let mut`, the mutation is
+//! local to that call: callers only ever see inputs go in and results come out.
+
+pub mod dsl;
+pub mod geometry;
+pub mod input;
+pub mod keys;
+pub mod layout;
+pub mod pairing;
+pub mod protocol;
+pub mod reach;
+pub mod theme;
+
+/// The style files that ship with myBoard, built into the library so apps and tests can load
+/// them without touching the file system.
+pub mod builtin {
+    /// Every board file in `style/boards/` (except the index).
+    pub const BOARDS: &[&str] = &[
+        include_str!("../../style/boards/split.toml"),
+        include_str!("../../style/boards/duo-closed.toml"),
+        include_str!("../../style/boards/iphone-landscape.toml"),
+    ];
+    /// `style/boards/index.toml`: which board each posture uses.
+    pub const INDEX: &str = include_str!("../../style/boards/index.toml");
+    /// `style/themes/default.toml`: the default look.
+    pub const THEME: &str = include_str!("../../style/themes/default.toml");
+}

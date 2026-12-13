@@ -1,0 +1,48 @@
+# The closed Duo's outer screen: one block (the halves touch), arrows down the right edge under
+# backspace, one long space bar on the right. Layers come from `split`.
+name = "duo-closed"
+columns = 6
+gap = 0.0                 # one block
+margin = 5                # points around the board: tight, so keys stay above 9 mm
+inherits_layers = "split"
+
+[unit]
+max_mm = 19.0
+min_mm = 9.0
+
+[trackpad]
+place = ["above"]
+share = 0.07              # a thin strip along the top
+
+[[reserve]]
+name = "bar"
+edge = "top"
+size = 54
+
+# The camera can sit in a bottom corner. A guess at its size until measured on the device.
+[[reserve]]
+name = "camera"
+corner = "bottom-right"
+size = [36, 36]
+
+[[half]]
+side = "left"
+anchor = "hinge"
+rows = [
+  "esc 1 2 3 4 5",
+  "tab q w e r t",
+  "sym a s d f g",
+  "shift:2 z x c v",
+  "ctrl alt cmd space:3",
+]
+
+[[half]]
+side = "right"
+anchor = "hinge"
+rows = [
+  "6 7 8 9 0 backspace",
+  "y u i o p up",
+  "h j k l enter left/l right/r",
+  "b n m comma period down",
+  "space:6",
+]

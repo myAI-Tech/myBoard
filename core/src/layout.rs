@@ -1,0 +1,403 @@
+//! The layout engine: (board, screen, reserved areas) -> a rectangle for every key.
+//!
+//! One pure function, [`layout`]. Same inputs, same output, always.
+//!
+//! How it decides, in order:
+//!
+//! 1. **Usable area.** Start from the whole screen; cut off each `edge` reserve (the top bar).
+//! 2. **Trackpad share.** With the trackpad `above`, keep its `share` of the height for it; the
+//!    board gets the rest.
+//! 3. **Pitch** (the size of one key unit). As big as the width allows (both halves plus the gap
+//!    between them), then capped by the height (all rows must fit) and by `unit.max_mm`. With a
+//!    hinge running top to bottom, each half must fit on its own panel instead.
+//! 4. **Place.** The board is centred vertically. Each half anchors to its screen edge, or to the
+//!    hinge (or the middle) with a fixed gap. Keys get their slot's rectangle: tall keys (a 2u x
+//!    2u Return) span rows, half-slot keys (stacked arrows) take half a slot.
+//! 5. **Avoid.** If a key lands on a reserved rectangle (a `corner` reserve, or any rectangle
+//!    the app passes in, like a camera cutout), lay out again in a smaller box: narrower, or
+//!    shorter, whichever keeps bigger keys. Up to three times.
+//! 6. **Trackpad.** The space left above the board, and the gap between the halves.
+//!
+//! Key rectangles are whole *cells*: neighbours touch, with no gap. That makes every point on
+//! the board hit a key. The visible cap is drawn smaller ([`PlacedKey::cap`]).
+//!
+//! Ported from Duo Keys' `KeyLayout.swift`, with the hard-coded tables replaced by board files.
+
+use crate::dsl::{Anchor, Board, Corner, Edge, Fit, Half, Part, ReserveArea, Side, TrackpadPlace};
+use crate::geometry::{Point, Rect, Size};
+use crate::keys::KeyId;
+
+/// Space between each half and a physical hinge, points.
+pub const HINGE_PAD: f64 = 6.0;
+/// How far a dodge keeps keys from the reserved rectangle they hit, points.
+pub const AVOID_PAD: f64 = 4.0;
+/// How many times the board may shrink to dodge reserved areas.
+pub const AVOID_TRIES: usize = 3;
+/// The smallest trackpad worth keeping above the board, points.
+pub const MIN_TRACKPAD: f64 = 8.0;
+
+/// The screen to lay out on.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Screen {
+    /// The whole screen, points.
+    pub size: Size,
+    /// Its density, for the `unit.max_mm` cap.
+    pub points_per_mm: f64,
+    /// The hinge's dead zone, if the device has one (the open Duo).
+    pub hinge: Option<Rect>,
+}
+
+/// One key on screen.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct PlacedKey {
+    pub key: KeyId,
+    pub side: Side,
+    /// The key's whole cell (touches its neighbours). Hit-test with this.
+    pub rect: Rect,
+}
+
+impl PlacedKey {
+    /// The cap to draw: the cell with `gap` points of space shared with each neighbour.
+    pub fn cap(&self, gap: f64) -> Rect {
+        self.rect.inset(gap / 2.0, gap / 2.0)
+    }
+}
+
+/// What a touch landed on.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Zone {
+    Key(KeyId),
+    /// Off the keys (the margins); `nearest` is a key within reach, for a tap that just missed.
+    Gap {
+        nearest: Option<KeyId>,
+    },
+    Hinge,
+    Trackpad,
+    /// The app's click buttons (drawn by the app, not laid out here yet).
+    LeftClick,
+    RightClick,
+    /// The app's own controls (the top bar): touches there are ignored by the reducer.
+    Chrome,
+}
+
+/// The finished layout.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Layout {
+    pub keys: Vec<PlacedKey>,
+    /// One key unit, points.
+    pub pitch: f64,
+    /// One row, points (the pitch unless rows are taller).
+    pub row_height: f64,
+    /// The box around every key.
+    pub board: Rect,
+    /// Trackpad areas (above the board, between the halves).
+    pub trackpad: Vec<Rect>,
+    pub hinge: Option<Rect>,
+    /// Every rectangle keys were kept off (runtime reserves and `corner` reserves).
+    pub avoided: Vec<Rect>,
+    /// True when no key overlaps an avoided rectangle.
+    pub clear: bool,
+    /// True when keys came out smaller than `unit.min_mm`.
+    pub cramped: bool,
+}
+
+impl Layout {
+    /// What is under `p`.
+    pub fn zone_at(&self, p: Point) -> Zone {
+        if let Some(k) = self.keys.iter().find(|k| k.rect.contains(p)) {
+            return Zone::Key(k.key);
+        }
+        if self.hinge.is_some_and(|h| h.inset(-HINGE_PAD, 0.0).contains(p)) {
+            return Zone::Hinge;
+        }
+        if self.trackpad.iter().any(|t| t.contains(p)) {
+            return Zone::Trackpad;
+        }
+        // Within reach of a key: that key, for a tap that just missed.
+        let reach = self.pitch * 0.15;
+        let nearest = self.keys.iter().find(|k| k.rect.inset(-reach, -reach).contains(p)).map(|k| k.key);
+        Zone::Gap { nearest }
+    }
+}
+
+/// Lays `board` out on `screen`, keeping keys off every rectangle in `reserved` (in screen
+/// points, like a camera cutout the OS reports).
+pub fn layout(board: &Board, screen: &Screen, reserved: &[Rect]) -> Layout {
+    let whole = Rect::from_size(screen.size);
+
+    // 1. Usable area: the screen minus edge strips.
+    let area = board.reserves.iter().fold(whole, |a, r| match r.area {
+        ReserveArea::Edge { edge, size } => cut(a, edge, size),
+        ReserveArea::Corner { .. } => a,
+    });
+
+    // Everything keys must stay off: the app's rectangles and the board's corner boxes.
+    let avoided: Vec<Rect> = reserved
+        .iter()
+        .copied()
+        .chain(board.reserves.iter().filter_map(|r| corner_rect(r.area, screen.size)))
+        .collect();
+
+    // 2. The trackpad's share comes off the top.
+    let above = board.trackpad.place.contains(&TrackpadPlace::Above);
+    let board_box = if above { cut(area, Edge::Top, area.height * board.trackpad.share) } else { area };
+
+    // 3-5. Place, then dodge whatever the keys land on.
+    let first = (place(board, board_box, screen), board_box);
+    let (placed, _) = (0..AVOID_TRIES).fold(first, |(current, bx), _| match first_hit(&current.keys, &avoided) {
+        None => (current, bx),
+        Some(hit) => dodge(board, screen, bx, hit),
+    });
+
+    // 6. Trackpad areas.
+    let bounds = bounding_box(placed.keys.iter().map(|k| k.rect)).unwrap_or_default();
+    let over = above
+        .then(|| Rect::new(area.x, area.y, area.width, bounds.y - AVOID_PAD - area.y))
+        .filter(|t| t.height >= MIN_TRACKPAD);
+    let between = board
+        .trackpad
+        .place
+        .contains(&TrackpadPlace::Between)
+        .then(|| between_halves(&placed.keys, placed.pitch))
+        .flatten();
+
+    Layout {
+        clear: first_hit(&placed.keys, &avoided).is_none(),
+        cramped: placed.pitch < board.unit.min_mm * screen.points_per_mm,
+        board: bounds,
+        trackpad: over.into_iter().chain(between).collect(),
+        hinge: screen.hinge,
+        avoided,
+        keys: placed.keys,
+        pitch: placed.pitch,
+        row_height: placed.row_height,
+    }
+}
+
+/// Keys placed in one box (before the trackpad is worked out).
+#[derive(Debug, Clone, PartialEq)]
+struct Placement {
+    keys: Vec<PlacedKey>,
+    pitch: f64,
+    row_height: f64,
+}
+
+/// Steps 3 and 4: the pitch, then every key's rectangle, inside `bx`.
+fn place(board: &Board, bx: Rect, screen: &Screen) -> Placement {
+    let inner = bx.inset(board.margin, board.margin);
+    let rows = board.rows() as f64;
+    let columns = |side| board.half(side).map_or(0.0, |h| h.columns);
+    let (left_cols, right_cols) = (columns(Side::Left), columns(Side::Right));
+
+    // A hinge running top to bottom splits the board across two panels, when the board has two
+    // halves and they hug the hinge.
+    let panel_hinge = screen.hinge.filter(|h| {
+        h.height > h.width && board.halves.len() == 2 && board.halves.iter().all(|h| h.anchor == Anchor::Hinge)
+    });
+
+    // How big a unit may be, by width.
+    let by_width = match panel_hinge {
+        Some(h) => ((h.x - HINGE_PAD - inner.x) / left_cols).min((inner.max_x() - h.max_x() - HINGE_PAD) / right_cols),
+        None => inner.width / units_across(board),
+    };
+    let by_height = inner.height / (rows * board.unit.row);
+    let max_pitch = board.unit.max_mm * screen.points_per_mm;
+    let pitch = by_width.min(by_height).min(max_pitch).max(0.0);
+
+    // Rows are `unit.row` pitches tall; `stretch` lets them grow into spare height.
+    let square = pitch * board.unit.row;
+    let row_height = match board.fit {
+        Fit::Width => square,
+        Fit::Stretch => (inner.height / rows).min(pitch * board.unit.row_max).max(square),
+    };
+
+    // Centred vertically.
+    let y0 = inner.y + (inner.height - rows * row_height) / 2.0;
+
+    // Where the gap between the halves is centred: the hinge, or wherever centres the whole
+    // board in the box (the halves can differ in width).
+    let gap_centre = match panel_hinge {
+        Some(h) => h.mid_x(),
+        None => inner.mid_x() - (right_cols - left_cols) * pitch / 2.0,
+    };
+
+    let keys = board
+        .halves
+        .iter()
+        .flat_map(|half| {
+            let x0 = half_x0(board, half, inner, pitch, gap_centre, panel_hinge);
+            half.slots.iter().map(move |s| PlacedKey {
+                key: s.key,
+                side: half.side,
+                rect: part_of(
+                    Rect::new(
+                        x0 + s.col * pitch,
+                        y0 + s.row as f64 * row_height,
+                        s.width * pitch,
+                        s.height as f64 * row_height,
+                    ),
+                    s.part,
+                ),
+            })
+        })
+        .collect();
+
+    Placement { keys, pitch, row_height }
+}
+
+/// Units across the whole board: both halves and the gap, or the one half.
+fn units_across(board: &Board) -> f64 {
+    match board.halves.as_slice() {
+        [one] => one.columns,
+        halves => halves.iter().map(|h| h.columns).sum::<f64>() + board.gap,
+    }
+}
+
+/// The left edge of a half.
+fn half_x0(board: &Board, half: &Half, inner: Rect, pitch: f64, gap_centre: f64, panel_hinge: Option<Rect>) -> f64 {
+    let width = half.columns * pitch;
+    let alone = board.halves.len() == 1;
+    match (half.anchor, half.side) {
+        (Anchor::Edge, Side::Left) => inner.x,
+        (Anchor::Edge, Side::Right) => inner.max_x() - width,
+        (Anchor::Hinge, _) if alone => inner.mid_x() - width / 2.0,
+        (Anchor::Hinge, Side::Left) => {
+            panel_hinge.map_or(gap_centre - board.gap * pitch / 2.0, |h| h.x - HINGE_PAD) - width
+        }
+        (Anchor::Hinge, Side::Right) => {
+            panel_hinge.map_or(gap_centre + board.gap * pitch / 2.0, |h| h.max_x() + HINGE_PAD)
+        }
+    }
+}
+
+/// The part of a slot a key takes.
+fn part_of(r: Rect, part: Part) -> Rect {
+    let (hw, hh) = (r.width / 2.0, r.height / 2.0);
+    match part {
+        Part::Whole => r,
+        Part::Top => Rect::new(r.x, r.y, r.width, hh),
+        Part::Bottom => Rect::new(r.x, r.y + hh, r.width, hh),
+        Part::Left => Rect::new(r.x, r.y, hw, r.height),
+        Part::Right => Rect::new(r.x + hw, r.y, hw, r.height),
+    }
+}
+
+/// `r` with a strip of `size` points cut off one edge.
+fn cut(r: Rect, edge: Edge, size: f64) -> Rect {
+    match edge {
+        Edge::Top => Rect::new(r.x, r.y + size, r.width, r.height - size),
+        Edge::Bottom => Rect::new(r.x, r.y, r.width, r.height - size),
+        Edge::Left => Rect::new(r.x + size, r.y, r.width - size, r.height),
+        Edge::Right => Rect::new(r.x, r.y, r.width - size, r.height),
+    }
+}
+
+/// A corner reserve's rectangle on this screen.
+fn corner_rect(area: ReserveArea, s: Size) -> Option<Rect> {
+    match area {
+        ReserveArea::Edge { .. } => None,
+        ReserveArea::Corner { corner, width: w, height: h } => Some(match corner {
+            Corner::TopLeft => Rect::new(0.0, 0.0, w, h),
+            Corner::TopRight => Rect::new(s.width - w, 0.0, w, h),
+            Corner::BottomLeft => Rect::new(0.0, s.height - h, w, h),
+            Corner::BottomRight => Rect::new(s.width - w, s.height - h, w, h),
+        }),
+    }
+}
+
+/// The first avoided rectangle any key overlaps.
+fn first_hit(keys: &[PlacedKey], avoid: &[Rect]) -> Option<Rect> {
+    avoid.iter().copied().find(|r| keys.iter().any(|k| k.rect.intersects(r)))
+}
+
+/// Step 5: lay out again in a box that leaves `hit` alone. Two tries, narrower (the side away
+/// from `hit`) and shorter (above or below it); keep whichever is clear with bigger keys.
+fn dodge(board: &Board, screen: &Screen, bx: Rect, hit: Rect) -> (Placement, Rect) {
+    let narrower = if hit.mid_x() < bx.mid_x() {
+        Rect::new(hit.max_x() + AVOID_PAD, bx.y, bx.max_x() - (hit.max_x() + AVOID_PAD), bx.height)
+    } else {
+        Rect::new(bx.x, bx.y, hit.x - AVOID_PAD - bx.x, bx.height)
+    };
+    let shorter = if hit.mid_y() > bx.mid_y() {
+        Rect::new(bx.x, bx.y, bx.width, hit.y - AVOID_PAD - bx.y)
+    } else {
+        Rect::new(bx.x, hit.max_y() + AVOID_PAD, bx.width, bx.max_y() - (hit.max_y() + AVOID_PAD))
+    };
+    let attempt = |b: Rect| {
+        let p = place(board, b, screen);
+        let clear = p.pitch > 0.0 && !p.keys.iter().any(|k| k.rect.intersects(&hit));
+        (p, b, clear)
+    };
+    let (a, b) = (attempt(narrower), attempt(shorter));
+    let pick = match (a.2, b.2) {
+        (true, false) => a,
+        (false, true) => b,
+        // Both clear, or neither: bigger keys win.
+        _ if a.0.pitch >= b.0.pitch => a,
+        _ => b,
+    };
+    (pick.0, pick.1)
+}
+
+/// The smallest rectangle around all of them (`None` for none).
+fn bounding_box(rects: impl Iterator<Item = Rect>) -> Option<Rect> {
+    rects.reduce(|a, b| a.union(&b))
+}
+
+/// The gap between the halves, as a trackpad strip, when it's at least half a key wide.
+fn between_halves(keys: &[PlacedKey], pitch: f64) -> Option<Rect> {
+    let side = |s| bounding_box(keys.iter().filter(|k| k.side == s).map(|k| k.rect));
+    let (l, r) = (side(Side::Left)?, side(Side::Right)?);
+    let width = r.x - l.max_x();
+    let (top, bottom) = (l.y.min(r.y), l.max_y().max(r.max_y()));
+    (width >= pitch * 0.5).then(|| Rect::new(l.max_x() + pitch * 0.1, top, width - pitch * 0.2, bottom - top))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::dsl::Library;
+
+    fn screen(w: f64, h: f64) -> Screen {
+        Screen { size: Size::new(w, h), points_per_mm: 6.0, hinge: None }
+    }
+
+    #[test]
+    fn pitch_never_passes_max_mm() {
+        let lib = Library::builtin();
+        let l = layout(lib.board("split").unwrap(), &Screen { points_per_mm: 10.0, ..screen(1376.0, 1032.0) }, &[]);
+        assert!(l.pitch <= 190.0 + 1e-9);
+    }
+
+    #[test]
+    fn the_open_duo_splits_across_the_hinge() {
+        // Ported: a Duo laid flat, hinge top to bottom.
+        let hinge = Rect::new(418.0, 0.0, 24.0, 420.0);
+        let s = Screen { hinge: Some(hinge), ..screen(860.0, 420.0) };
+        let l = layout(Library::builtin().board("split").unwrap(), &s, &[]);
+        assert!(l.keys.iter().filter(|k| k.side == Side::Left).all(|k| k.rect.max_x() <= hinge.x));
+        assert!(l.keys.iter().filter(|k| k.side == Side::Right).all(|k| k.rect.x >= hinge.max_x()));
+        assert_eq!(l.zone_at(Point::new(430.0, 300.0)), Zone::Hinge);
+        assert!(l.pitch > 40.0 && l.pitch / 6.0 <= 19.0 + 1e-9);
+    }
+
+    #[test]
+    fn a_reserved_rect_is_dodged() {
+        // Something on the left edge where the left half would go: the board moves off it.
+        let lib = Library::builtin();
+        let notch = Rect::new(0.0, 150.0, 40.0, 120.0);
+        let l = layout(lib.board("iphone-landscape").unwrap(), &screen(912.0, 420.0), &[notch]);
+        assert!(l.clear);
+        assert!(l.keys.iter().all(|k| !k.rect.intersects(&notch)));
+    }
+
+    #[test]
+    fn zones_find_keys_and_the_trackpad() {
+        let l = layout(Library::builtin().board("split").unwrap(), &screen(874.0, 402.0), &[]);
+        let q = l.keys.iter().find(|k| k.key == KeyId::Q).unwrap();
+        assert_eq!(l.zone_at(Point::new(q.rect.mid_x(), q.rect.mid_y())), Zone::Key(KeyId::Q));
+        let strip = l.trackpad.last().unwrap();
+        assert_eq!(l.zone_at(Point::new(strip.mid_x(), strip.mid_y())), Zone::Trackpad);
+        assert!(l.keys.iter().all(|k| !k.rect.intersects(strip)));
+    }
+}

@@ -10,18 +10,19 @@ Released under **myAI**.
 ## Shape
 
 ```
-style/          The shared look and layouts, as plain files (see docs/STYLE_DSL.md)
-  theme.toml      colours, key shape, spacing, type
-  boards/*.toml   one file per keyboard layout (rows, key widths, layers)
+style/          The shared look and layouts, as plain files (see docs/DSL.md)
+  themes/*.toml   colours, key shape, top bar, feel
+  boards/*.toml   one file per keyboard layout (halves, rows, key sizes, layers, trackpad)
+  boards/index.toml  which board each posture (slab, duo-open, ...) uses
 core/           myboard-core (Rust): everything that isn't drawing or OS input
-                  layout engine, touch/mode reducer, wire protocol, pairing,
-                  encryption, privacy rules. Pure and tested.
+                  DSL parser, layout engine, touch/mode reducer, wire protocol,
+                  pairing. Pure and tested.
 shells/ios/     iPhone, iPad, Surface Duo: a thin SwiftUI app over the core (UniFFI)
 hosts/macos/    the computer side: a small tray app that pairs and types/clicks
 hosts/windows/    (CGEvent / SendInput / uinput), one per OS, all on the core
 hosts/linux/
-docs/           DESIGN.md (how it fits together), PRIVACY.md (the guarantees and
-                where each is enforced), STYLE_DSL.md (the style and board files)
+docs/           DSL.md (the board and theme files), and to come: DESIGN.md (how it
+                fits together), PRIVACY.md (the guarantees and where each is enforced)
 ```
 
 Scope on purpose: keyboard, trackpad, pairing, privacy. Nothing else for now.
@@ -29,6 +30,37 @@ Scope on purpose: keyboard, trackpad, pairing, privacy. Nothing else for now.
 ## Status
 
 Started 2026-12-12 from the Duo Keys prototype in Unfold Adventures (Swift), which works end
-to end on a Surface Duo and a Mac. The style and board files and the design are here; the Rust
-core is next (it ports the prototype's pure layout, reducer, protocol and pairing code and its
-tests).
+to end on a Surface Duo and a Mac.
+
+**Milestone 1 (done): the Rust core.** `core/` (`myboard-core`) ports the prototype's pure code
+and its tests:
+
+| module      | what it does                                                                 |
+|-------------|------------------------------------------------------------------------------|
+| `keys`      | every key: board-file name, USB HID usage, what it types, Mac key code       |
+| `dsl`       | reads and checks board files and the posture index; resolves inherited layers |
+| `theme`     | reads and checks theme files (colour tokens, key style, bar, feel)           |
+| `layout`    | (board, screen, reserved rects) -> a rectangle per key, plus trackpad areas  |
+| `input`     | the touch reducer: (state, touch) -> (new state, messages to send)           |
+| `protocol`  | the versioned wire format (Hello, Key, Pointer, Button, Scroll, Ping)        |
+| `pairing`   | 6-digit code -> pre-shared key (HKDF-SHA256), and HMAC proofs                |
+
+Next: encryption on the wire, then the iOS shell and the macOS host on top of the core.
+
+## Building and testing
+
+You need Rust (`brew install rust`, or rustup). From the repo root:
+
+```bash
+cargo test
+```
+
+The tests include layout snapshots (`core/tests/snapshots/`): each board laid out at the Duo,
+iPhone Air and iPad sizes, as text. If you change a board or the layout engine on purpose,
+accept the new layouts with `UPDATE_SNAPSHOTS=1 cargo test` and read the diff.
+
+To read the code's documentation in a browser:
+
+```bash
+cargo doc --open -p myboard-core
+```

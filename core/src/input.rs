@@ -1,0 +1,681 @@
+//! The input-mode reducer: touches in, messages out.
+//!
+//! [`reduce`] takes the current [`InputState`] and one [`Event`] (a touch, a frame tick, or a
+//! mode button) and returns the *new* state plus what to do ([`Output`]: messages to send to
+//! the host, haptic ticks). It never touches the screen or the network: the app feeds it
+//! touches (with the [`Zone`] each started in, from [`crate::layout::Layout::zone_at`]) and
+//! sends whatever comes out. That makes every behaviour below testable as plain data.
+//!
+//! **Keyboard mode.** A finger down on a key sends key-down; lifting it sends key-up. Any
+//! number of keys at once (rollover). Modifiers stay held while pressed. A quick double tap on
+//! Shift locks caps. A held key repeats. Sym and Num switch layers (from the board file).
+//!
+//! **Trackpad mode.** A finger that starts off the keys and travels past the drag threshold
+//! flips the whole surface into the trackpad (so do two fingers dragging together on keys).
+//! Then key taps are ignored: one finger moves the pointer (faster moves go further), a tap
+//! clicks, a two-finger tap right-clicks, two fingers scroll, and holding a click button while
+//! moving drags. After the idle delay with no finger down it flips back to keys, unless
+//! Trackpad was chosen by hand.
+//!
+//! Ported from Duo Keys' `InputModes.swift`.
+
+use crate::dsl::{LayerName, Layers};
+use crate::geometry::Point;
+use crate::keys::{KeyId, Modifiers};
+use crate::layout::Zone;
+use crate::protocol::{Message, MouseButton};
+use crate::theme::Feel;
+use std::collections::{BTreeMap, BTreeSet};
+
+/// Keys or trackpad.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Mode {
+    Keyboard,
+    Trackpad,
+}
+
+/// Where a touch is in its life.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Phase {
+    Began,
+    Moved,
+    Ended,
+    Cancelled,
+}
+
+/// What the reducer is told.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum Event {
+    /// A touch: its id, phase, position, time (seconds), and the zone it started in (read only
+    /// at `Began`).
+    Touch { id: u32, phase: Phase, at: Point, time: f64, zone: Zone },
+    /// Once a frame: key repeat and the idle revert.
+    Tick(f64),
+    /// The Keyboard / Trackpad buttons.
+    ChooseMode(Mode),
+}
+
+/// What the app does as a result.
+#[derive(Debug, Clone, PartialEq)]
+pub enum Output {
+    Send(Message),
+    /// A small haptic tick (a key went down).
+    Haptic,
+}
+
+/// The numbers behind the feel.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Tuning {
+    /// Travel that turns a touch off the keys into a trackpad drag, points.
+    pub drag_threshold: f64,
+    /// Seconds with no finger down before auto-trackpad goes back to keys.
+    pub idle_delay: f64,
+    /// Seconds before a held key starts repeating, and between repeats.
+    pub repeat_delay: f64,
+    pub repeat_interval: f64,
+    /// A tap: shorter than this (and moved less than the drag threshold).
+    pub tap_time: f64,
+    /// Two Shift taps within this lock caps.
+    pub double_tap_time: f64,
+    /// Points on the host per point of finger travel, moving slowly.
+    pub pointer_gain: f64,
+    /// How much faster quick flicks go (0 none, 1 normal, 2 a lot).
+    pub acceleration: f64,
+    /// The finger speed (points per second) halfway up the acceleration curve.
+    pub acceleration_knee: f64,
+}
+
+impl Default for Tuning {
+    fn default() -> Self {
+        Tuning {
+            drag_threshold: 6.0,
+            idle_delay: 0.8,
+            repeat_delay: 0.45,
+            repeat_interval: 0.05,
+            tap_time: 0.25,
+            double_tap_time: 0.35,
+            pointer_gain: 1.6,
+            acceleration: 1.0,
+            acceleration_knee: 700.0,
+        }
+    }
+}
+
+impl Tuning {
+    /// The default tuning with the theme's `[feel]` applied.
+    pub fn from_feel(feel: &Feel) -> Tuning {
+        Tuning {
+            drag_threshold: feel.drag_threshold_pt,
+            idle_delay: feel.idle_revert_s,
+            pointer_gain: feel.pointer_speed,
+            acceleration: feel.acceleration,
+            ..Tuning::default()
+        }
+    }
+}
+
+/// What one finger is doing.
+#[derive(Debug, Clone, Copy, PartialEq)]
+enum Finger {
+    /// Holding a key. `sent` is the key actually sent after layers; `add_shift` when the layer
+    /// needs Shift (`?` is Shift + `/`). `start`/`last` spot a two-finger drag on keys.
+    Key { key: KeyId, sent: KeyId, add_shift: bool, down_at: f64, last_repeat: f64, start: Point, last: Point },
+    /// Off the keys, not moved far enough yet to decide.
+    Pending { start: Point, zone: Zone, time: f64 },
+    /// Moving the pointer (or one of two scrolling fingers).
+    Pointer { last: Point, start: Point, time: f64, moved: bool },
+    /// Holding a click button (drags when it moves).
+    ClickButton { button: MouseButton, last: Point },
+    /// Ignored until it lifts.
+    Ignored,
+}
+
+/// Everything the reducer remembers between events.
+#[derive(Debug, Clone, PartialEq)]
+pub struct InputState {
+    pub tuning: Tuning,
+    /// Trackpad chosen by hand: stays until Keyboard is chosen.
+    manual_trackpad: bool,
+    /// Flipped to trackpad by a drag: reverts after the idle delay.
+    auto_trackpad: bool,
+    /// Fingers down, by touch id. A `BTreeMap` so key repeats come out in a fixed order.
+    fingers: BTreeMap<u32, Finger>,
+    pub caps_lock: bool,
+    /// Layers switched on.
+    pub sym: bool,
+    pub num: bool,
+    /// When Shift last went up after a quick tap (for the double tap that locks caps).
+    last_shift_tap: Option<f64>,
+    /// Seconds between the last two pointer samples (for the finger's speed), and when the
+    /// last one was.
+    sample_gap: f64,
+    last_sample_time: Option<f64>,
+    /// When a finger last moved on, or left, the trackpad.
+    last_pointer_time: f64,
+    /// Most fingers on the trackpad during this gesture (two-finger tap = right click).
+    gesture_fingers: usize,
+}
+
+impl Default for InputState {
+    fn default() -> Self {
+        InputState::new(Tuning::default())
+    }
+}
+
+impl InputState {
+    pub fn new(tuning: Tuning) -> InputState {
+        InputState {
+            tuning,
+            manual_trackpad: false,
+            auto_trackpad: false,
+            fingers: BTreeMap::new(),
+            caps_lock: false,
+            sym: false,
+            num: false,
+            last_shift_tap: None,
+            sample_gap: 1.0 / 60.0,
+            last_sample_time: None,
+            last_pointer_time: 0.0,
+            gesture_fingers: 0,
+        }
+    }
+
+    pub fn mode(&self) -> Mode {
+        if self.manual_trackpad || self.auto_trackpad { Mode::Trackpad } else { Mode::Keyboard }
+    }
+
+    /// Modifiers held right now: modifier keys down, plus caps lock as Shift.
+    pub fn modifiers(&self) -> Modifiers {
+        let held = self.fingers.values().filter_map(|f| match f {
+            Finger::Key { key, .. } => key.modifier(),
+            _ => None,
+        });
+        let caps = self.caps_lock.then_some(Modifiers::SHIFT);
+        held.chain(caps).fold(Modifiers::NONE, Modifiers::union)
+    }
+
+    /// Keys held, for drawing them pressed.
+    pub fn pressed(&self) -> BTreeSet<KeyId> {
+        self.fingers
+            .values()
+            .filter_map(|f| match f {
+                Finger::Key { key, .. } => Some(*key),
+                _ => None,
+            })
+            .collect()
+    }
+}
+
+/// The reducer. Returns the next state and what to do; `state` itself is never changed.
+///
+/// Internally it copies the state and lets small helper methods update that copy (they're
+/// `&mut self`): the mutation never escapes this call.
+pub fn reduce(state: &InputState, event: &Event, layers: &Layers) -> (InputState, Vec<Output>) {
+    let mut s = state.clone();
+    let out = match *event {
+        Event::ChooseMode(m) => {
+            s.manual_trackpad = m == Mode::Trackpad;
+            s.auto_trackpad = false;
+            s.last_pointer_time = 0.0;
+            Vec::new()
+        }
+        Event::Tick(t) => s.tick(t),
+        Event::Touch { id, phase, at, time, zone } => match phase {
+            Phase::Began => s.begin(id, at, time, zone, layers),
+            Phase::Moved => s.moved(id, at, time),
+            Phase::Ended => s.end(id, time, false, layers),
+            Phase::Cancelled => s.end(id, time, true, layers),
+        },
+    };
+    (s, out)
+}
+
+/// Pointer motion with acceleration, for a finger movement of (dx, dy) over `dt` seconds. The
+/// gain rises smoothly from `pointer_gain` (slow) to `pointer_gain * (1 + 2.5 * acceleration)`
+/// (fast), halfway at `acceleration_knee` points per second.
+pub fn pointer_move(dx: f64, dy: f64, dt: f64, tuning: &Tuning) -> Message {
+    let gap = dt.clamp(1.0 / 480.0, 1.0 / 30.0);
+    let speed = dx.hypot(dy) / gap;
+    let (s2, knee2) = (speed * speed, tuning.acceleration_knee * tuning.acceleration_knee);
+    let curve = if s2 + knee2 > 0.0 { s2 / (s2 + knee2) } else { 0.0 };
+    let k = tuning.pointer_gain * (1.0 + 2.5 * tuning.acceleration * curve);
+    Message::Pointer { dx: (dx * k) as f32, dy: (dy * k) as f32 }
+}
+
+fn key_msg(usage: u16, mods: Modifiers, down: bool) -> Output {
+    Output::Send(Message::Key { usage, mods, down })
+}
+
+fn button_msg(button: MouseButton, down: bool) -> Output {
+    Output::Send(Message::Button { button, down })
+}
+
+fn with_shift(m: Modifiers, add: bool) -> Modifiers {
+    if add { m | Modifiers::SHIFT } else { m }
+}
+
+// The helpers below update the reducer's private copy of the state (see `reduce`).
+impl InputState {
+    fn pointer_count(&self) -> usize {
+        self.fingers.values().filter(|f| matches!(f, Finger::Pointer { .. })).count()
+    }
+
+    fn has_pointer_fingers(&self) -> bool {
+        self.fingers.values().any(|f| matches!(f, Finger::Pointer { .. } | Finger::ClickButton { .. }))
+    }
+
+    /// The key actually typed through the Num and Sym layers, and whether to add Shift.
+    fn layered(&self, k: KeyId, layers: &Layers) -> (KeyId, bool) {
+        let through = |name: LayerName| layers.get(&name).and_then(|m| m.get(&k)).and_then(|t| t.key_and_shift());
+        let num = if self.num { through(LayerName::Num) } else { None };
+        num.or_else(|| if self.sym { through(LayerName::Sym) } else { None }).unwrap_or((k, false))
+    }
+
+    /// Notes a pointer sample's time (for the finger's speed).
+    fn sample(&mut self, t: f64) {
+        self.sample_gap = t - self.last_sample_time.unwrap_or(t - 1.0 / 60.0);
+        self.last_sample_time = Some(t);
+    }
+
+    fn pointer(&self, dx: f64, dy: f64) -> Output {
+        Output::Send(pointer_move(dx, dy, self.sample_gap, &self.tuning))
+    }
+
+    /// A pointer finger joins the gesture.
+    fn add_pointer(&mut self, id: u32, finger: Finger) {
+        if self.pointer_count() == 0 {
+            self.gesture_fingers = 0;
+        }
+        self.fingers.insert(id, finger);
+        self.gesture_fingers = self.gesture_fingers.max(self.pointer_count());
+    }
+
+    fn tick(&mut self, t: f64) -> Vec<Output> {
+        let tuning = self.tuning;
+        let held = self.modifiers();
+        // Held keys that are due a repeat.
+        let due: Vec<(u32, u16, Modifiers)> = self
+            .fingers
+            .iter()
+            .filter_map(|(&id, f)| match *f {
+                Finger::Key { key, sent, add_shift, down_at, last_repeat, .. }
+                    if !key.is_modifier()
+                        && !key.is_layer_toggle()
+                        && t - down_at >= tuning.repeat_delay
+                        && t - last_repeat >= tuning.repeat_interval =>
+                {
+                    sent.usage().map(|u| (id, u, with_shift(held, add_shift)))
+                }
+                _ => None,
+            })
+            .collect();
+        for (id, ..) in &due {
+            if let Some(Finger::Key { last_repeat, .. }) = self.fingers.get_mut(id) {
+                *last_repeat = t;
+            }
+        }
+        // Idle: auto-trackpad goes back to keys.
+        if self.auto_trackpad && !self.has_pointer_fingers() && t - self.last_pointer_time >= tuning.idle_delay {
+            self.auto_trackpad = false;
+        }
+        due.into_iter().map(|(_, u, m)| key_msg(u, m, true)).collect()
+    }
+
+    fn begin(&mut self, id: u32, p: Point, t: f64, zone: Zone, layers: &Layers) -> Vec<Output> {
+        match zone {
+            Zone::LeftClick | Zone::RightClick => {
+                let button = if zone == Zone::LeftClick { MouseButton::Left } else { MouseButton::Right };
+                self.fingers.insert(id, Finger::ClickButton { button, last: p });
+                return vec![button_msg(button, true), Output::Haptic];
+            }
+            Zone::Chrome => {
+                self.fingers.insert(id, Finger::Ignored);
+                return Vec::new();
+            }
+            _ => {}
+        }
+        if self.mode() == Mode::Trackpad {
+            // On the trackpad every finger is a pointer finger, on a key or not.
+            self.add_pointer(id, Finger::Pointer { last: p, start: p, time: t, moved: false });
+            return Vec::new();
+        }
+        match zone {
+            Zone::Key(k) if k.is_layer_toggle() => {
+                if k == KeyId::Sym {
+                    self.sym = !self.sym;
+                } else {
+                    self.num = !self.num;
+                }
+                let finger =
+                    Finger::Key { key: k, sent: k, add_shift: false, down_at: t, last_repeat: t, start: p, last: p };
+                self.fingers.insert(id, finger);
+                vec![Output::Haptic]
+            }
+            Zone::Key(k) => {
+                let (sent, add_shift) = self.layered(k, layers);
+                let finger = Finger::Key { key: k, sent, add_shift, down_at: t, last_repeat: t, start: p, last: p };
+                self.fingers.insert(id, finger);
+                let mods = with_shift(self.modifiers(), add_shift);
+                sent.usage().map_or_else(Vec::new, |u| vec![key_msg(u, mods, true), Output::Haptic])
+            }
+            _ => {
+                self.fingers.insert(id, Finger::Pending { start: p, zone, time: t });
+                Vec::new()
+            }
+        }
+    }
+
+    fn moved(&mut self, id: u32, p: Point, t: f64) -> Vec<Output> {
+        let threshold = self.tuning.drag_threshold;
+        let Some(finger) = self.fingers.get(&id).copied() else { return Vec::new() };
+        match finger {
+            Finger::Pending { start, .. } => {
+                if p.distance(start) <= threshold {
+                    return Vec::new();
+                }
+                // Off the keys and moving: the whole surface becomes a trackpad.
+                self.auto_trackpad = true;
+                self.add_pointer(id, Finger::Pointer { last: p, start, time: t, moved: true });
+                vec![self.pointer(p.x - start.x, p.y - start.y)]
+            }
+            Finger::Pointer { last, start, time, moved } => {
+                self.sample(t);
+                let now_moved = moved || p.distance(start) > threshold;
+                self.fingers.insert(id, Finger::Pointer { last: p, start, time, moved: now_moved });
+                self.last_pointer_time = t;
+                let (dx, dy) = (p.x - last.x, p.y - last.y);
+                match (now_moved, self.pointer_count() >= 2) {
+                    (false, _) => Vec::new(),
+                    // Two fingers scroll; each carries half the motion.
+                    (true, true) => {
+                        vec![Output::Send(Message::Scroll { dx: (dx / 2.0) as f32, dy: (dy / 2.0) as f32 })]
+                    }
+                    (true, false) => vec![self.pointer(dx, dy)],
+                }
+            }
+            Finger::ClickButton { button, last } => {
+                // Holding a click button and moving: drag (select text, move windows).
+                self.fingers.insert(id, Finger::ClickButton { button, last: p });
+                self.sample(t);
+                self.last_pointer_time = t;
+                if !self.manual_trackpad {
+                    self.auto_trackpad = true;
+                }
+                vec![self.pointer(p.x - last.x, p.y - last.y)]
+            }
+            Finger::Key { key, sent, start, .. } => {
+                if let Some(Finger::Key { last, .. }) = self.fingers.get_mut(&id) {
+                    *last = p;
+                }
+                // One finger sliding on a key stays a key press. Two fingers dragging together,
+                // even on keys, start the trackpad: lift both keys and make them pointer fingers.
+                if p.distance(start) <= threshold * 2.0 {
+                    return Vec::new();
+                }
+                let other = self.fingers.iter().find_map(|(&oid, f)| match *f {
+                    Finger::Key { key, sent, start, last, .. } if oid != id && last.distance(start) > threshold => {
+                        Some((oid, key, sent, start, last))
+                    }
+                    _ => None,
+                });
+                let Some((oid, other_key, other_sent, other_start, other_last)) = other else { return Vec::new() };
+                let ups = [(key, sent), (other_key, other_sent)]
+                    .into_iter()
+                    .filter(|(k, _)| !k.is_layer_toggle())
+                    .filter_map(|(_, s)| s.usage())
+                    .map(|u| key_msg(u, Modifiers::NONE, false))
+                    .collect();
+                self.fingers.insert(id, Finger::Pointer { last: p, start, time: t, moved: true });
+                self.fingers
+                    .insert(oid, Finger::Pointer { last: other_last, start: other_start, time: t, moved: true });
+                self.auto_trackpad = true;
+                self.gesture_fingers = 2;
+                self.last_pointer_time = t;
+                ups
+            }
+            Finger::Ignored => Vec::new(),
+        }
+    }
+
+    fn end(&mut self, id: u32, t: f64, cancelled: bool, layers: &Layers) -> Vec<Output> {
+        let Some(finger) = self.fingers.remove(&id) else { return Vec::new() };
+        match finger {
+            Finger::Key { key, .. } if key.is_layer_toggle() => Vec::new(),
+            Finger::Key { key, sent, add_shift, down_at, .. } => {
+                let mods = with_shift(self.modifiers(), add_shift);
+                if key == KeyId::Shift && t - down_at < self.tuning.tap_time {
+                    // A quick tap; two in a row lock (or unlock) caps.
+                    match self.last_shift_tap {
+                        Some(last) if t - last < self.tuning.double_tap_time => {
+                            self.caps_lock = !self.caps_lock;
+                            self.last_shift_tap = None;
+                        }
+                        _ => self.last_shift_tap = Some(t),
+                    }
+                }
+                sent.usage().map_or_else(Vec::new, |u| vec![key_msg(u, mods, false)])
+            }
+            Finger::Pending { zone, .. } => match zone {
+                // A tap that just missed a key types it.
+                Zone::Gap { nearest: Some(k) } if !cancelled && self.mode() == Mode::Keyboard => {
+                    let (sent, add_shift) = self.layered(k, layers);
+                    let mods = with_shift(self.modifiers(), add_shift);
+                    sent.usage().map_or_else(Vec::new, |u| {
+                        vec![key_msg(u, mods, true), key_msg(u, mods, false), Output::Haptic]
+                    })
+                }
+                _ => Vec::new(),
+            },
+            Finger::Pointer { time, moved, .. } => {
+                self.last_pointer_time = t;
+                // A tap on the trackpad clicks; the last finger of a two-finger tap right-clicks.
+                if cancelled || moved || t - time >= self.tuning.tap_time || self.pointer_count() > 0 {
+                    return Vec::new();
+                }
+                let button = if self.gesture_fingers >= 2 { MouseButton::Right } else { MouseButton::Left };
+                self.gesture_fingers = 0;
+                vec![button_msg(button, true), button_msg(button, false)]
+            }
+            Finger::ClickButton { button, .. } => {
+                self.last_pointer_time = t;
+                vec![button_msg(button, false)]
+            }
+            Finger::Ignored => Vec::new(),
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    //! Ported from Duo Keys' `DuoKeysInputTests`.
+    use super::*;
+    use crate::dsl::LayerTarget;
+
+    /// Layers like the built-in boards': Sym gives punctuation, Num gives digits.
+    fn layers() -> Layers {
+        let sym = [(KeyId::L, LayerTarget::Char('?')), (KeyId::A, LayerTarget::Char('-'))];
+        let num = [
+            (KeyId::Q, LayerTarget::Char('1')),
+            (KeyId::W, LayerTarget::Char('2')),
+            (KeyId::Tab, LayerTarget::Key(KeyId::Esc)),
+        ];
+        Layers::from([(LayerName::Sym, sym.into_iter().collect()), (LayerName::Num, num.into_iter().collect())])
+    }
+
+    /// Runs one event, replacing `s` with the new state, and returns only the sent messages.
+    fn run(s: &mut InputState, e: Event) -> Vec<Message> {
+        let (next, out) = reduce(s, &e, &layers());
+        *s = next;
+        out.into_iter()
+            .filter_map(|o| match o {
+                Output::Send(m) => Some(m),
+                Output::Haptic => None,
+            })
+            .collect()
+    }
+
+    fn touch(id: u32, phase: Phase, x: f64, y: f64, time: f64, zone: Zone) -> Event {
+        Event::Touch { id, phase, at: Point::new(x, y), time, zone }
+    }
+
+    fn key(usage: u16, mods: Modifiers, down: bool) -> Message {
+        Message::Key { usage, mods, down }
+    }
+
+    use Phase::*;
+    const SHIFT: Modifiers = Modifiers::SHIFT;
+    const NONE: Modifiers = Modifiers::NONE;
+
+    #[test]
+    fn keys_go_down_and_up_with_modifiers_and_rollover() {
+        let mut s = InputState::default();
+        assert_eq!(run(&mut s, touch(1, Began, 0.0, 0.0, 0.0, Zone::Key(KeyId::Shift))), [key(0xE1, SHIFT, true)]);
+        assert_eq!(run(&mut s, touch(2, Began, 0.0, 0.0, 0.05, Zone::Key(KeyId::A))), [key(0x04, SHIFT, true)]);
+        assert_eq!(run(&mut s, touch(3, Began, 0.0, 0.0, 0.06, Zone::Key(KeyId::S))), [key(0x16, SHIFT, true)]);
+        assert_eq!(s.pressed(), BTreeSet::from([KeyId::Shift, KeyId::A, KeyId::S]));
+        assert_eq!(run(&mut s, touch(1, Ended, 0.0, 0.0, 0.5, Zone::Key(KeyId::Shift))), [key(0xE1, NONE, false)]);
+        assert_eq!(run(&mut s, touch(2, Ended, 0.0, 0.0, 0.5, Zone::Key(KeyId::A))), [key(0x04, NONE, false)]);
+    }
+
+    #[test]
+    fn shift_double_tap_locks_caps_and_held_keys_repeat() {
+        let mut s = InputState::default();
+        for t in [0.0, 0.2] {
+            run(&mut s, touch(1, Began, 0.0, 0.0, t, Zone::Key(KeyId::Shift)));
+            run(&mut s, touch(1, Ended, 0.0, 0.0, t + 0.05, Zone::Key(KeyId::Shift)));
+        }
+        assert!(s.caps_lock && s.modifiers().contains(SHIFT));
+        run(&mut s, touch(2, Began, 0.0, 0.0, 1.0, Zone::Key(KeyId::J)));
+        assert!(run(&mut s, Event::Tick(1.2)).is_empty());
+        assert_eq!(run(&mut s, Event::Tick(1.5)), [key(0x0D, SHIFT, true)]);
+    }
+
+    #[test]
+    fn drag_in_a_gap_becomes_trackpad_then_reverts_when_idle() {
+        let mut s = InputState::default();
+        let gap = Zone::Gap { nearest: None };
+        run(&mut s, touch(1, Began, 100.0, 100.0, 0.0, gap));
+        // Under the threshold: still keys.
+        assert!(run(&mut s, touch(1, Moved, 104.0, 100.0, 0.02, gap)).is_empty());
+        assert_eq!(s.mode(), Mode::Keyboard);
+        let o = run(&mut s, touch(1, Moved, 112.0, 100.0, 0.04, gap));
+        assert_eq!(s.mode(), Mode::Trackpad);
+        assert!(matches!(o.first(), Some(Message::Pointer { dx, .. }) if *dx > 0.0));
+        // Key taps are ignored while it's a trackpad: a touch on a key is a pointer finger.
+        run(&mut s, touch(1, Ended, 112.0, 100.0, 0.1, gap));
+        let tap_on_key = run(&mut s, touch(2, Began, 0.0, 0.0, 0.2, Zone::Key(KeyId::F)));
+        assert!(!tap_on_key.iter().any(|m| matches!(m, Message::Key { .. })));
+        run(&mut s, touch(2, Ended, 0.0, 0.0, 0.25, Zone::Key(KeyId::F)));
+        // Idle past the delay (0.8 s from the last trackpad touch): back to keys.
+        run(&mut s, Event::Tick(0.9));
+        assert_eq!(s.mode(), Mode::Trackpad);
+        run(&mut s, Event::Tick(1.1));
+        assert_eq!(s.mode(), Mode::Keyboard);
+    }
+
+    #[test]
+    fn manual_trackpad_stays_and_taps_click() {
+        let mut s = InputState::default();
+        run(&mut s, Event::ChooseMode(Mode::Trackpad));
+        run(&mut s, Event::Tick(10.0));
+        assert_eq!(s.mode(), Mode::Trackpad);
+        // One-finger tap: left click. Two-finger tap: right click.
+        run(&mut s, touch(1, Began, 0.0, 0.0, 11.0, Zone::Key(KeyId::K)));
+        let left = [
+            Message::Button { button: MouseButton::Left, down: true },
+            Message::Button { button: MouseButton::Left, down: false },
+        ];
+        assert_eq!(run(&mut s, touch(1, Ended, 0.0, 0.0, 11.1, Zone::Key(KeyId::K))), left);
+        run(&mut s, touch(2, Began, 0.0, 0.0, 12.0, Zone::Trackpad));
+        run(&mut s, touch(3, Began, 40.0, 0.0, 12.01, Zone::Trackpad));
+        assert!(run(&mut s, touch(2, Ended, 0.0, 0.0, 12.1, Zone::Trackpad)).is_empty());
+        let right = [
+            Message::Button { button: MouseButton::Right, down: true },
+            Message::Button { button: MouseButton::Right, down: false },
+        ];
+        assert_eq!(run(&mut s, touch(3, Ended, 40.0, 0.0, 12.12, Zone::Trackpad)), right);
+        run(&mut s, Event::ChooseMode(Mode::Keyboard));
+        assert_eq!(s.mode(), Mode::Keyboard);
+    }
+
+    #[test]
+    fn two_fingers_dragging_on_keys_start_the_trackpad() {
+        let mut s = InputState::default();
+        run(&mut s, touch(1, Began, 100.0, 100.0, 0.0, Zone::Key(KeyId::F)));
+        run(&mut s, touch(2, Began, 160.0, 100.0, 0.01, Zone::Key(KeyId::J)));
+        run(&mut s, touch(1, Moved, 100.0, 120.0, 0.05, Zone::Key(KeyId::F)));
+        assert_eq!(s.mode(), Mode::Keyboard);
+        let o = run(&mut s, touch(2, Moved, 160.0, 120.0, 0.06, Zone::Key(KeyId::J)));
+        assert_eq!(s.mode(), Mode::Trackpad);
+        // Both keys are let go.
+        assert!(o.contains(&key(0x09, NONE, false)) && o.contains(&key(0x0D, NONE, false)));
+        // One finger sliding on a key stays a key press.
+        let mut k = InputState::default();
+        run(&mut k, touch(1, Began, 0.0, 0.0, 0.0, Zone::Key(KeyId::A)));
+        run(&mut k, touch(1, Moved, 0.0, 40.0, 0.1, Zone::Key(KeyId::A)));
+        assert!(k.mode() == Mode::Keyboard && k.pressed() == BTreeSet::from([KeyId::A]));
+    }
+
+    #[test]
+    fn layers_type_digits_and_shifted_punctuation() {
+        let mut s = InputState::default();
+        run(&mut s, touch(1, Began, 0.0, 0.0, 0.0, Zone::Key(KeyId::Num)));
+        run(&mut s, touch(1, Ended, 0.0, 0.0, 0.05, Zone::Key(KeyId::Num)));
+        assert_eq!(run(&mut s, touch(2, Began, 0.0, 0.0, 0.1, Zone::Key(KeyId::W))), [key(0x1F, NONE, true)]);
+        // A key-name target: Tab is Esc on Num.
+        assert_eq!(run(&mut s, touch(3, Began, 0.0, 0.0, 0.1, Zone::Key(KeyId::Tab))), [key(0x29, NONE, true)]);
+        // Sym: `l` is `?`, which is Shift + `/`; Shift goes on the up too.
+        let mut y = InputState::default();
+        run(&mut y, touch(1, Began, 0.0, 0.0, 0.0, Zone::Key(KeyId::Sym)));
+        assert_eq!(run(&mut y, touch(2, Began, 0.0, 0.0, 0.1, Zone::Key(KeyId::L))), [key(0x38, SHIFT, true)]);
+        assert_eq!(run(&mut y, touch(2, Ended, 0.0, 0.0, 0.2, Zone::Key(KeyId::L))), [key(0x38, SHIFT, false)]);
+    }
+
+    #[test]
+    fn a_tap_that_just_missed_types_the_nearest_key() {
+        let mut s = InputState::default();
+        run(&mut s, touch(1, Began, 0.0, 0.0, 0.0, Zone::Gap { nearest: Some(KeyId::G) }));
+        let o = run(&mut s, touch(1, Ended, 0.0, 0.0, 0.05, Zone::Gap { nearest: Some(KeyId::G) }));
+        assert_eq!(o, [key(0x0A, NONE, true), key(0x0A, NONE, false)]);
+    }
+
+    #[test]
+    fn click_button_drag_selects() {
+        let mut s = InputState::default();
+        assert_eq!(
+            run(&mut s, touch(1, Began, 0.0, 0.0, 0.0, Zone::LeftClick)),
+            [Message::Button { button: MouseButton::Left, down: true }]
+        );
+        assert_eq!(run(&mut s, touch(1, Moved, 0.0, 20.0, 0.1, Zone::LeftClick)).len(), 1);
+        assert_eq!(s.mode(), Mode::Trackpad);
+        assert_eq!(
+            run(&mut s, touch(1, Ended, 0.0, 20.0, 0.2, Zone::LeftClick)),
+            [Message::Button { button: MouseButton::Left, down: false }]
+        );
+    }
+
+    #[test]
+    fn pointer_acceleration_is_smooth() {
+        let t = Tuning::default();
+        let gain = |speed: f64| match pointer_move(speed / 120.0, 0.0, 1.0 / 120.0, &t) {
+            Message::Pointer { dx, .. } => f64::from(dx) / (speed / 120.0),
+            _ => 0.0,
+        };
+        // Slow: the base speed. Faster: more, rising steadily, never jumping.
+        assert!((gain(10.0) - t.pointer_gain).abs() < 0.05);
+        let last = (1..=100).map(|i| f64::from(i) * 50.0).fold(gain(10.0), |last, v| {
+            let g = gain(v);
+            assert!(g >= last && g - last < 0.4, "jump at {v}");
+            g
+        });
+        assert!(last <= t.pointer_gain * (1.0 + 2.5 * t.acceleration) + 1e-3);
+    }
+
+    #[test]
+    fn the_reducer_never_changes_its_input() {
+        let s = InputState::default();
+        let before = s.clone();
+        let _ = reduce(&s, &touch(1, Began, 0.0, 0.0, 0.0, Zone::Key(KeyId::A)), &layers());
+        assert_eq!(s, before);
+    }
+}

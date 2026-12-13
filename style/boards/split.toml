@@ -1,9 +1,27 @@
-# The split board: phone sideways, Duo open (a half per screen), iPad, one-handed.
+# The split board: the Duo opened flat (a half per panel), an iPad, a phone held upright.
+# Both halves hug the hinge (or the middle, with no hinge), one key apart.
+# The format is described in docs/DSL.md.
 name = "split"
-columns = 6
+columns = 6               # each half is 6 key units wide; every row adds up to it
+fit = "width"             # keys as big as the width allows (then capped by height and max_mm)
+gap = 1.0                 # one key between the halves: the trackpad strip
+
+[unit]
+max_mm = 19.0             # never bigger than a laptop key
+min_mm = 9.0              # smaller than this and the layout says it's cramped
+
+[trackpad]
+place = ["above", "between"]
+share = 0.15              # at least this share of the height stays trackpad
+
+[[reserve]]
+name = "bar"              # the app's top bar
+edge = "top"
+size = 54                 # points
 
 [[half]]
 side = "left"
+anchor = "hinge"
 rows = [
   "esc 1 2 3 4 5",
   "tab q w e r t",
@@ -14,6 +32,7 @@ rows = [
 
 [[half]]
 side = "right"
+anchor = "hinge"
 rows = [
   "6 7 8 9 0 backspace",
   "y u i o p quote",
@@ -22,6 +41,8 @@ rows = [
   "space:3 left up/top down/bottom right",
 ]
 
+# While Sym is on, these keys type something else. A character: the core finds the key (and
+# Shift) that types it. Every ASCII symbol the rows above can't reach is here.
 [layer.sym]
 q = "!"
 w = "@"

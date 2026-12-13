@@ -1,0 +1,43 @@
+# A phone held sideways: the halves sit against the screen edges, under the thumbs, with the
+# trackpad above and between them. The right half is 7 wide for a 2u x 2u Return.
+# Layers come from `split`.
+name = "iphone-landscape"
+gap = 1.0                 # at least one key between the halves
+inherits_layers = "split"
+
+[unit]
+max_mm = 19.0
+min_mm = 9.0
+
+[trackpad]
+place = ["above", "between"]
+share = 0.2
+
+[[reserve]]
+name = "bar"
+edge = "top"
+size = 54
+
+[[half]]
+side = "left"
+anchor = "edge"
+columns = 6
+rows = [
+  "esc 1 2 3 4 5",
+  "tab q w e r t",
+  "sym a s d f g",
+  "shift:2 z x c v",
+  "ctrl alt cmd space:3",
+]
+
+[[half]]
+side = "right"
+anchor = "edge"
+columns = 7
+rows = [
+  "6 7 8 9 0 minus backspace",
+  "y u i o p enter:2x2",          # Return: 2 wide, 2 rows tall
+  "h j k l semicolon",            # ...so this row stops short; Return fills the rest
+  "b n m comma period slash quote",
+  "space:3 alt left up/top down/bottom right",
+]

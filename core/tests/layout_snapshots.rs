@@ -1,0 +1,171 @@
+//! Layout snapshots: each built-in board laid out at real device sizes, written as text and
+//! compared with `tests/snapshots/*.snap`. A change to the engine or a board file that moves a
+//! key shows up as a readable diff.
+//!
+//! To accept new layouts on purpose: `UPDATE_SNAPSHOTS=1 cargo test`, then review the diff.
+//!
+//! Every snapshot is also checked for the rules that must always hold: keys on screen and
+//! below the top bar, no two keys overlapping, nothing on a reserved area, every key placed.
+
+use myboard_core::dsl::{Board, Library, Side};
+use myboard_core::geometry::{Rect, Size};
+use myboard_core::keys::KeyId;
+use myboard_core::layout::{self, Layout, Screen};
+use std::path::PathBuf;
+
+/// A device screen, landscape, in points.
+struct Device {
+    name: &'static str,
+    size: Size,
+    points_per_mm: f64,
+    hinge: Option<Rect>,
+}
+
+/// The closed Duo's outer screen (a guess until measured, as in the prototype).
+const DUO_CLOSED: Device =
+    Device { name: "duo-closed", size: Size::new(780.0, 360.0), points_per_mm: 6.0, hinge: None };
+/// The Duo opened flat, the hinge running top to bottom.
+const DUO_OPEN: Device = Device {
+    name: "duo-open",
+    size: Size::new(860.0, 420.0),
+    points_per_mm: 6.0,
+    hinge: Some(Rect::new(418.0, 0.0, 24.0, 420.0)),
+};
+/// iPhone Air sideways: 912 x 420 pt, 460 ppi at 3x = 6.04 pt/mm.
+const IPHONE_AIR: Device =
+    Device { name: "iphone-air", size: Size::new(912.0, 420.0), points_per_mm: 6.04, hinge: None };
+/// iPad (A16) sideways: 1180 x 820 pt, 264 ppi at 2x = 5.2 pt/mm.
+const IPAD: Device = Device { name: "ipad", size: Size::new(1180.0, 820.0), points_per_mm: 5.2, hinge: None };
+
+fn r(x: &Rect) -> String {
+    format!("{:7.1} {:7.1} {:7.1} {:7.1}", x.x, x.y, x.width, x.height)
+}
+
+/// The layout as text: a header, the trackpad areas, then one line per key.
+fn render(board: &Board, d: &Device, l: &Layout) -> String {
+    let header = [
+        format!(
+            "board {} on {} ({} x {} pt, {} pt/mm)",
+            board.name, d.name, d.size.width, d.size.height, d.points_per_mm
+        ),
+        format!(
+            "pitch {:.1} pt ({:.1} mm), row {:.1} pt, clear {}, cramped {}",
+            l.pitch,
+            l.pitch / d.points_per_mm,
+            l.row_height,
+            l.clear,
+            l.cramped
+        ),
+        format!("board    {}", r(&l.board)),
+    ];
+    let pads = l.trackpad.iter().map(|t| format!("trackpad {}", r(t)));
+    let keys = l.keys.iter().map(|k| {
+        let side = match k.side {
+            Side::Left => "L",
+            Side::Right => "R",
+        };
+        format!("{side} {:<13} {}", k.key.name(), r(&k.rect))
+    });
+    header.into_iter().chain(pads).chain(keys).collect::<Vec<_>>().join("\n") + "\n"
+}
+
+/// The rules every layout must keep.
+fn check_rules(board: &Board, d: &Device, l: &Layout) {
+    let screen = Rect::from_size(d.size);
+    let bar = 54.0;
+    for (i, a) in l.keys.iter().enumerate() {
+        assert!(screen.contains_rect(&a.rect), "{:?} off screen", a.key);
+        assert!(a.rect.y >= bar - 1e-9, "{:?} under the top bar", a.key);
+        for b in &l.keys[i + 1..] {
+            assert!(!a.rect.intersects(&b.rect), "{:?} overlaps {:?}", a.key, b.key);
+        }
+        for t in &l.trackpad {
+            assert!(!a.rect.intersects(t), "{:?} is on the trackpad", a.key);
+        }
+    }
+    assert!(l.clear, "a key is on a reserved area");
+    assert_eq!(l.keys.len(), board.keys().count(), "every key is placed");
+    assert!(l.pitch / d.points_per_mm <= board.unit.max_mm + 1e-9);
+}
+
+/// Compares with the stored snapshot (or writes it, with UPDATE_SNAPSHOTS=1).
+fn snapshot(name: &str, text: &str) {
+    let path: PathBuf = [env!("CARGO_MANIFEST_DIR"), "tests", "snapshots", &format!("{name}.snap")].iter().collect();
+    if std::env::var_os("UPDATE_SNAPSHOTS").is_some() {
+        std::fs::write(&path, text).unwrap();
+        return;
+    }
+    let stored = std::fs::read_to_string(&path)
+        .unwrap_or_else(|_| panic!("no snapshot at {}; run UPDATE_SNAPSHOTS=1 cargo test", path.display()));
+    assert!(
+        stored == text,
+        "layout {name} changed. Expected:\n{stored}\nGot:\n{text}\n(UPDATE_SNAPSHOTS=1 cargo test accepts it)"
+    );
+}
+
+fn run(board_name: &str, d: &Device) -> Layout {
+    let lib = Library::builtin();
+    let board = lib.board(board_name).unwrap();
+    let l = layout::layout(board, &Screen { size: d.size, points_per_mm: d.points_per_mm, hinge: d.hinge }, &[]);
+    check_rules(board, d, &l);
+    snapshot(&format!("{board_name}@{}", d.name), &render(board, d, &l));
+    l
+}
+
+#[test]
+fn duo_closed() {
+    let l = run("duo-closed", &DUO_CLOSED);
+    // One block: the halves touch; keys at least 9 mm.
+    assert!(l.trackpad.len() == 1 && !l.cramped);
+}
+
+#[test]
+fn duo_open() {
+    let l = run("split", &DUO_OPEN);
+    let hinge = DUO_OPEN.hinge.unwrap();
+    assert!(l.keys.iter().filter(|k| k.side == Side::Left).all(|k| k.rect.max_x() <= hinge.x));
+    assert!(l.keys.iter().filter(|k| k.side == Side::Right).all(|k| k.rect.x >= hinge.max_x()));
+}
+
+#[test]
+fn iphone_air() {
+    let l = run("iphone-landscape", &IPHONE_AIR);
+    // Return is 2u by 2u.
+    let enter = l.keys.iter().find(|k| k.key == KeyId::Enter).unwrap();
+    assert!((enter.rect.width - 2.0 * l.pitch).abs() < 1e-9 && (enter.rect.height - 2.0 * l.row_height).abs() < 1e-9);
+    // The halves sit against the screen edges.
+    let margin = 8.0;
+    assert!((l.board.x - margin).abs() < 1e-9 && (l.board.max_x() - (IPHONE_AIR.size.width - margin)).abs() < 1e-9);
+}
+
+#[test]
+fn ipad() {
+    run("split", &IPAD);
+    run("iphone-landscape", &IPAD);
+}
+
+#[test]
+fn the_duo_camera_is_avoided_on_a_wider_board() {
+    // A screen where the space bar would reach the bottom-right camera: the board must move.
+    let lib = Library::builtin();
+    let board = lib.board("duo-closed").unwrap();
+    let wide = Screen { size: Size::new(900.0, 330.0), points_per_mm: 6.0, hinge: None };
+    let l = layout::layout(board, &wide, &[]);
+    assert!(l.clear);
+    let camera = Rect::new(900.0 - 36.0, 330.0 - 36.0, 36.0, 36.0);
+    assert!(l.keys.iter().all(|k| !k.rect.intersects(&camera)));
+}
+
+#[test]
+fn keys_fill_the_width_and_centre_vertically() {
+    let lib = Library::builtin();
+    let board = lib.board("split").unwrap();
+    // A tall screen: height to spare, so the width sets the pitch and the board is centred in
+    // the space below the trackpad share.
+    let s = Screen { size: Size::new(600.0, 900.0), points_per_mm: 20.0, hinge: None };
+    let l = layout::layout(board, &s, &[]);
+    assert!((l.board.width - (600.0 - 16.0)).abs() < 1e-6, "fills the width: {}", l.board.width);
+    let area_top = 54.0 + (900.0 - 54.0) * board.trackpad.share;
+    let room = 900.0 - area_top;
+    assert!(((l.board.y - area_top) - (900.0 - l.board.max_y())).abs() < 1e-6 && l.board.height < room);
+}

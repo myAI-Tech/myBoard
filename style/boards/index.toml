@@ -1,6 +1,6 @@
-# Which board each posture uses.
-slab       = "split"
+# Which board each posture uses. Apps never pick files; the core picks by posture.
+slab       = "iphone-landscape"
 one-handed = "split"
 duo-open   = "split"
-duo-closed = "closed"
+duo-closed = "duo-closed"
 pad        = "split"
