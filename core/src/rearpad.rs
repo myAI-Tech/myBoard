@@ -15,7 +15,7 @@
 //! | 2       | right click        | scroll                       |
 //! | 3       | middle click       | one `Swipe` (left/right/up/down) per gesture |
 //! | 4, 5    | nothing            | one `Swipe` with that many fingers           |
-//! | 2 + 2, 3 + 3 (both hands) | nothing | spread out from the middle: one [`Spread`] (stays on the phone) |
+//! | 2 + 2, 3 + 3 (both hands) | nothing | apart from the middle, or together towards it: one [`Spread`] (stays on the phone) |
 //!
 //! A **tap** is every finger down and up within `tap_time`, none of them travelling past
 //! `drag_threshold`. It counts the most fingers that were down at once, so a two-finger tap
@@ -27,8 +27,9 @@
 //! `docs/REAR_TRACKPAD.md`): the phone only says "three fingers, left".
 //!
 //! A **spread** is both hands at once: two (or three) fingers of each hand on its own half of
-//! the back, moving apart towards their edges. It fires once, when each hand has travelled
-//! half of `swipe_distance` outward, and reports how many fingers each hand used plus which
+//! the back, moving apart towards their edges ([`Way::Out`]) or together towards the middle
+//! ([`Way::In`], a pinch). It fires once, when each hand has travelled half of
+//! `swipe_distance`, and reports which way, how many fingers each hand used, plus which
 //! thumbs were held on the front ([`Thumbs`], told by the app with [`RearEvent::Thumbs`]).
 //! Unlike a swipe it never goes to the host: [`crate::gestures`] turns it into whatever the
 //! person set up (switch to symbols, press a hotkey, ...). Four fingers all moving one way are
@@ -97,9 +98,19 @@ pub struct Thumbs {
     pub right: bool,
 }
 
-/// A two-handed spread (see the module notes): fingers per hand, and the thumbs held.
+/// Which way a two-handed spread went.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub enum Way {
+    /// Hands apart, from the middle out towards the edges.
+    Out,
+    /// Hands together, from the edges in towards the middle (a pinch).
+    In,
+}
+
+/// A two-handed spread (see the module notes): which way, fingers per hand, and the thumbs held.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct Spread {
+    pub way: Way,
     /// 2 or 3.
     pub per_hand: u8,
     pub thumbs: Thumbs,
@@ -366,10 +377,11 @@ impl RearState {
         }
     }
 
-    /// A spread, if the fingers are two hands moving apart: the same number (2 or 3) on each
-    /// half of the back, each hand's average sideways travel at least half `swipe_distance`
-    /// outward. Measured on the back screen's own coordinates: mirroring swaps the hands *and*
-    /// their directions, so "apart" means the same either way.
+    /// A spread, if the fingers are two hands moving apart or together: the same number (2 or
+    /// 3) on each half of the back, each hand's average sideways travel at least half
+    /// `swipe_distance`, the hands going opposite ways. Measured on the back screen's own
+    /// coordinates: mirroring swaps the hands *and* their directions, so "apart" and
+    /// "together" mean the same either way.
     fn spread(&self) -> Option<Spread> {
         let middle = self.config.area.mid_x();
         let active = || self.fingers.values().filter(|f| !f.resting);
@@ -377,11 +389,15 @@ impl RearState {
         let mean_dx = |hand: &[&Finger]| hand.iter().map(|f| f.last.x - f.start.x).sum::<f64>() / hand.len() as f64;
         let reach = self.config.swipe_distance / 2.0;
         let per_hand = left.len();
-        let apart = per_hand == right.len()
-            && (2..=3).contains(&per_hand)
-            && mean_dx(&left) <= -reach
-            && mean_dx(&right) >= reach;
-        apart.then_some(Spread { per_hand: per_hand as u8, thumbs: self.thumbs })
+        if per_hand != right.len() || !(2..=3).contains(&per_hand) {
+            return None;
+        }
+        let way = match (mean_dx(&left), mean_dx(&right)) {
+            (l, r) if l <= -reach && r >= reach => Way::Out,
+            (l, r) if l >= reach && r <= -reach => Way::In,
+            _ => return None,
+        };
+        Some(Spread { way, per_hand: per_hand as u8, thumbs: self.thumbs })
     }
 
     /// How far the gesturing fingers' average position has moved since they landed, as seen
@@ -666,7 +682,7 @@ mod tests {
     }
 
     /// Both hands: `per_hand` fingers each, left hand near x = 160, right near x = 240 (the
-    /// middle of the 400-wide pad is 200), moving `reach` points apart.
+    /// middle of the 400-wide pad is 200), moving `reach` points apart (negative: together).
     fn spread_script(per_hand: u32, reach: f64, time: f64) -> Vec<RearEvent> {
         let xs: Vec<(u32, f64, f64)> = (0..per_hand).flat_map(|i| [(i, 160.0, -1.0), (10 + i, 240.0, 1.0)]).collect();
         let y = |id: u32| 100.0 + 30.0 * (id % 10) as f64;
@@ -685,7 +701,16 @@ mod tests {
     fn both_hands_spreading_out_is_a_spread_not_a_swipe() {
         for per_hand in [2, 3] {
             let (_, out) = run_all(pad(), &spread_script(per_hand, 60.0, 1.0));
-            let want = Spread { per_hand: per_hand as u8, thumbs: Thumbs::default() };
+            let want = Spread { way: Way::Out, per_hand: per_hand as u8, thumbs: Thumbs::default() };
+            assert_eq!(out, vec![RearOutput::Spread(want)], "{per_hand} per hand");
+        }
+    }
+
+    #[test]
+    fn both_hands_pinching_in_is_an_inward_spread() {
+        for per_hand in [2, 3] {
+            let (_, out) = run_all(pad(), &spread_script(per_hand, -30.0, 1.0));
+            let want = Spread { way: Way::In, per_hand: per_hand as u8, thumbs: Thumbs::default() };
             assert_eq!(out, vec![RearOutput::Spread(want)], "{per_hand} per hand");
         }
     }
@@ -694,11 +719,14 @@ mod tests {
     fn a_spread_carries_the_thumbs_held_on_the_front() {
         let both = Thumbs { left: true, right: true };
         let script = [vec![RearEvent::Thumbs(both)], spread_script(2, 60.0, 1.0)].concat();
-        assert_eq!(run_all(pad(), &script).1, vec![RearOutput::Spread(Spread { per_hand: 2, thumbs: both })]);
+        assert_eq!(
+            run_all(pad(), &script).1,
+            vec![RearOutput::Spread(Spread { way: Way::Out, per_hand: 2, thumbs: both })]
+        );
         // Thumbs lifted again before the next spread: none reported.
         let script = [script, vec![RearEvent::Thumbs(Thumbs::default())], spread_script(2, 60.0, 3.0)].concat();
         let out = run_all(pad(), &script).1;
-        assert_eq!(out[1], RearOutput::Spread(Spread { per_hand: 2, thumbs: Thumbs::default() }));
+        assert_eq!(out[1], RearOutput::Spread(Spread { way: Way::Out, per_hand: 2, thumbs: Thumbs::default() }));
     }
 
     #[test]

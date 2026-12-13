@@ -14,7 +14,7 @@ style/
     duo-thumbs.toml         Duo open, back screen as trackpad: all keys on the front
   themes/
     default.toml            colours, key shape, top bar, feel
-  gestures.toml             what each two-handed spread on the back does
+  gestures.toml             what each two-handed spread or pinch on the back does
                             (see REAR_TRACKPAD.md)
 ```
 

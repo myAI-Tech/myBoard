@@ -1,12 +1,17 @@
-# What the two-handed spread on the open Duo's back does (see docs/REAR_TRACKPAD.md).
+# What two-handed gestures on the open Duo's back do (see docs/REAR_TRACKPAD.md).
 #
-# A spread is two (or three) fingers of each hand moving apart, out from the middle of the back
-# towards the edges. Hold a thumb on the front, off the keys, to pick another slot:
+# Put two (or three) fingers of each hand on the back and move the hands:
 #
-#   "2"        two fingers each hand         "3"        three fingers each hand
-#   "2+left"   ... with the left thumb held  "3+left"   ...
-#   "2+right"  ... with the right thumb held "3+right"  ...
-#   "2+both"   ... with both thumbs held     "3+both"   ...
+#   out-  apart, from the middle out towards the edges (a spread)
+#   in-   together, from the edges in towards the middle (a pinch)
+#
+# then the fingers per hand, then any thumbs held on the front, off the keys:
+#
+#   "out-2"        two fingers each hand, no thumbs
+#   "out-2+left"   ... with the left thumb held
+#   "out-2+right"  ... with the right thumb held
+#   "out-2+both"   ... with both thumbs held
+#   "out-3", "out-3+left", ... and the same eight again with "in-": 16 slots in all.
 #
 # Each slot does one thing:
 #
@@ -14,12 +19,18 @@
 #   "letters"           back to plain letters
 #   "sym" / "num"       that layer
 #   "keys:cmd+space"    press a hotkey: modifiers (shift ctrl alt cmd), then one key by its
-#                       board-file name (see docs/DSL.md)
+#                       board-file name (see docs/DSL.md). `cmd` is the Windows key on Windows.
 #
 # Slots left out do nothing. Unknown slots or actions are errors, not ignored.
 
 [spread]
-"2"       = "next-layer"
-"2+left"  = "letters"
-"2+right" = "sym"
-"3"       = "keys:cmd+space"   # Spotlight on a Mac; the Start menu's search on Windows
+# Spread out to switch layers.
+"out-2"       = "next-layer"
+"out-2+left"  = "sym"
+"out-2+right" = "num"
+
+# Pinch in with two fingers each hand: back to the letters, from whatever layer is showing.
+"in-2"        = "letters"
+
+# Three fingers in: a hotkey. Spotlight on a Mac; the Start menu's search on Windows.
+"in-3"        = "keys:cmd+space"
