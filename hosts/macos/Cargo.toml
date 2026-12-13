@@ -1,0 +1,16 @@
+[package]
+name = "myboard-mac"
+version = "0.1.0"
+edition = "2024"
+description = "The myBoard host for macOS: pairs with your phone and types and points for it."
+license = "MIT OR Apache-2.0"
+repository = "https://github.com/myAI-Tech/myBoard"
+publish = false
+
+[dependencies]
+getrandom = "0.4"     # the OS's secure random numbers: pairing codes and SPAKE2
+if-addrs = "0.16"    # this computer's own addresses, for the local-network check
+myboard-core = { path = "../../core" }
+
+[target.'cfg(target_os = "macos")'.dependencies]
+core-graphics = { version = "0.25", features = ["highsierra"] }   # CGEvent: posting keys, clicks, scrolls
