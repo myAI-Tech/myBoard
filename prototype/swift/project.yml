@@ -1,0 +1,91 @@
+# The Duo Keys prototype's two apps, lifted out of Unfold Adventures' project.yml unchanged
+# except for the paths. Generate an Xcode project with:  brew install xcodegen && xcodegen generate
+name: DuoKeysPrototype
+options:
+  bundleIdPrefix: dev.unfold
+  deploymentTarget:
+    iOS: "27.1"
+    macOS: "14.0"
+  createIntermediateGroups: true
+settings:
+  base:
+    SWIFT_VERSION: "5.0"
+    CODE_SIGN_STYLE: Automatic
+targets:
+  # The phone/iPad keyboard and trackpad as a standalone app.
+  DuoKeys:
+    type: application
+    platform: iOS
+    sources:
+      - path: DuoKeysApp
+      - path: Sources/DuoKeys
+      - path: Shared/DuoKeys
+    info:
+      path: DuoKeysApp/Info.plist
+      properties:
+        CFBundleDisplayName: Duo Keys
+        UILaunchScreen: {}
+        UIStatusBarHidden: true
+        UIRequiresFullScreen: true
+        NSLocalNetworkUsageDescription: Duo Keys finds your Mac on your local network and sends it your keystrokes and pointer moves directly, encrypted. Nothing leaves your network.
+        NSBonjourServices:
+          - _dukeys._tcp
+        UIApplicationSceneManifest:
+          UIApplicationSupportsMultipleScenes: false
+        UISupportedInterfaceOrientations:
+          - UIInterfaceOrientationPortrait
+          - UIInterfaceOrientationPortraitUpsideDown
+          - UIInterfaceOrientationLandscapeLeft
+          - UIInterfaceOrientationLandscapeRight
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: dev.unfold.duokeys
+        PRODUCT_NAME: DuoKeys
+        TARGETED_DEVICE_FAMILY: "1,2"
+        ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
+        MARKETING_VERSION: "0.1"
+        CURRENT_PROJECT_VERSION: "1"
+  # The Mac half: a menu-bar app that turns the phone's events into real input.
+  DuoKeys Mac:
+    type: application
+    platform: macOS
+    sources:
+      - path: Mac/DuoKeysMac
+      - path: Shared/DuoKeys
+    info:
+      path: Mac/DuoKeysMac/Info.plist
+      properties:
+        CFBundleDisplayName: DuoKeys
+        LSUIElement: true
+        LSApplicationCategoryType: public.app-category.utilities
+        NSHumanReadableCopyright: Duo Keys turns your phone into a keyboard and trackpad for this Mac.
+        NSLocalNetworkUsageDescription: DuoKeys listens on your local network for your paired phone. Nothing leaves your network.
+        NSBonjourServices:
+          - _dukeys._tcp
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: dev.unfold.duokeys.mac
+        # Set your own team here (or in Xcode, Signing & Capabilities). Sign with a development
+        # team, not "Sign to Run Locally": see docs/DEVICE_NOTES.md.
+        DEVELOPMENT_TEAM: ""
+        CODE_SIGN_IDENTITY: Apple Development
+        PRODUCT_NAME: DuoKeys
+        # AppStore (sandboxed, default) or Direct (notarized download): see docs/BRIDGE.md.
+        DUOKEYS_CHANNEL: AppStore
+        CODE_SIGN_ENTITLEMENTS: Mac/DuoKeysMac/DuoKeysMac-$(DUOKEYS_CHANNEL).entitlements
+        ENABLE_HARDENED_RUNTIME: YES
+        MARKETING_VERSION: "0.1"
+        CURRENT_PROJECT_VERSION: "1"
+schemes:
+  DuoKeys:
+    build:
+      targets:
+        DuoKeys: all
+    run:
+      config: Debug
+  DuoKeys Mac:
+    build:
+      targets:
+        DuoKeys Mac: all
+    run:
+      config: Debug

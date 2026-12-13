@@ -21,8 +21,10 @@ shells/ios/     iPhone, iPad, Surface Duo: a thin SwiftUI app over the core (Uni
 hosts/macos/    the computer side: a small tray app that pairs and types/clicks
 hosts/windows/    (CGEvent / SendInput / uinput), one per OS, all on the core
 hosts/linux/
-docs/           DSL.md (the board and theme files), and to come: DESIGN.md (how it
-                fits together), PRIVACY.md (the guarantees and where each is enforced)
+docs/           DSL.md (the board and theme files), PRIVACY.md (the guarantees and where
+                each is enforced), BRIDGE.md (the USB dongle spec and Mac shipping),
+                DEVICE_NOTES.md (what the hardware taught us); DESIGN.md to come
+prototype/swift/  the Duo Keys Swift prototype, kept as reference until replaced
 ```
 
 Scope on purpose: keyboard, trackpad, pairing, privacy. Nothing else for now.
