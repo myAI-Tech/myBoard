@@ -1,0 +1,43 @@
+# The Duo opened, held like a handheld console: the back screen is the trackpad (index and
+# middle fingers, see docs/REAR_TRACKPAD.md) and the whole front is keys for both thumbs.
+# Same rows as `split`, but no trackpad on the front, so the keys grow into the space it used.
+# The format is described in docs/DSL.md.
+name = "duo-thumbs"
+columns = 6
+fit = "width"
+gap = 1.0                 # the halves hug the hinge, one key apart
+inherits_layers = "split"
+
+[unit]
+max_mm = 19.0
+min_mm = 9.0
+
+[trackpad]
+place = []                # the trackpad is on the back
+
+[[reserve]]
+name = "bar"
+edge = "top"
+size = 54
+
+[[half]]
+side = "left"
+anchor = "hinge"
+rows = [
+  "esc 1 2 3 4 5",
+  "tab q w e r t",
+  "sym a s d f g",
+  "shift:2 z x c v",
+  "ctrl alt cmd space:3",
+]
+
+[[half]]
+side = "right"
+anchor = "hinge"
+rows = [
+  "6 7 8 9 0 backspace",
+  "y u i o p quote",
+  "h j k l enter:2",
+  "b n m comma period slash",
+  "space:3 left up/top down/bottom right",
+]

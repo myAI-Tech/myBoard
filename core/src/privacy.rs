@@ -65,7 +65,7 @@ fn is_local_v6(a: Ipv6Addr) -> bool {
     a.is_loopback() || first & 0xFFC0 == 0xFE80 || first & 0xFE00 == 0xFC00
 }
 
-/// An event's kind and nothing more: "key", "pointer", "button", "scroll", "ping" or "name",
+/// An event's kind and nothing more: "key", "pointer", "button", "scroll", "swipe", "ping" or "name",
 /// or "handshake" for the frames that set up the channel.
 pub fn redact(msg: &Message) -> &'static str {
     match msg {
@@ -73,6 +73,7 @@ pub fn redact(msg: &Message) -> &'static str {
         Message::Pointer { .. } => "pointer",
         Message::Button { .. } => "button",
         Message::Scroll { .. } => "scroll",
+        Message::Swipe { .. } => "swipe",
         Message::Ping => "ping",
         Message::Name { .. } => "name",
         Message::Hello { .. }
@@ -93,7 +94,7 @@ pub fn accept_in_the_clear(msg: &Message) -> bool {
 mod tests {
     use super::*;
     use crate::keys::Modifiers;
-    use crate::protocol::MouseButton;
+    use crate::protocol::{Direction, MouseButton};
 
     #[test]
     fn only_local_addresses_are_accepted() {
@@ -152,6 +153,7 @@ mod tests {
         for (m, want) in [
             (Message::Pointer { dx: 123.0, dy: -4.5 }, "pointer"),
             (Message::Scroll { dx: 0.0, dy: 40.0 }, "scroll"),
+            (Message::Swipe { fingers: 3, direction: Direction::Left }, "swipe"),
             (Message::Button { button: MouseButton::Right, down: true }, "button"),
             (Message::Name { name: "Sean's phone".into() }, "name"),
             (Message::Sealed { bytes: vec![0x42; 20] }, "handshake"),
@@ -166,6 +168,7 @@ mod tests {
         assert!(!accept_in_the_clear(&Message::Pointer { dx: 1.0, dy: 1.0 }));
         assert!(!accept_in_the_clear(&Message::Name { name: "x".into() }));
         assert!(!accept_in_the_clear(&Message::Ping));
+        assert!(!accept_in_the_clear(&Message::Swipe { fingers: 3, direction: Direction::Up }));
         assert!(accept_in_the_clear(&Message::Hello { version: 2 }));
         assert!(accept_in_the_clear(&Message::Noise { msg: vec![1] }));
         assert!(accept_in_the_clear(&Message::Sealed { bytes: vec![1] }));

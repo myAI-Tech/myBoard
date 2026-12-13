@@ -3,7 +3,7 @@
 //! junk. Pairing and the encrypted channel over the wire are in `link.rs`.
 
 use myboard_core::keys::Modifiers;
-use myboard_core::protocol::{self, DecodeError, Message, MouseButton};
+use myboard_core::protocol::{self, DecodeError, Direction, Message, MouseButton};
 
 /// Every message and the exact bytes it encodes to.
 fn golden() -> Vec<(Message, Vec<u8>)> {
@@ -31,6 +31,8 @@ fn golden() -> Vec<(Message, Vec<u8>)> {
             vec![0x00, 0x09, 0x05, 0x00, 0x00, 0x00, 0x00, 0xC2, 0x20, 0x00, 0x00],
         ),
         (Message::Ping, vec![0x00, 0x01, 0x06]),
+        // Three fingers swiped up: len 3, kind 0x0C, fingers 3, direction 2 (up).
+        (Message::Swipe { fingers: 3, direction: Direction::Up }, vec![0x00, 0x03, 0x0C, 0x03, 0x02]),
         // Hello v2: len 4, kind 1, "MB", 2.
         (Message::Hello { version: 2 }, vec![0x00, 0x04, 0x01, b'M', b'B', 0x02]),
         // Name "Duo": len 4, kind 7, "Duo".
@@ -68,6 +70,8 @@ fn every_message_round_trips() {
         Message::Hello { version: protocol::VERSION },
         Message::Name { name: "Sean’s phone ✨".into() },
         Message::Sealed { bytes: vec![0xAB; protocol::MAX_SEALED] },
+        Message::Swipe { fingers: 2, direction: Direction::Left },
+        Message::Swipe { fingers: 5, direction: Direction::Down },
     ];
     for msg in golden().into_iter().map(|(m, _)| m).chain(more) {
         assert_eq!(protocol::decode(&protocol::encode(&msg)), Ok(msg.clone()));
@@ -113,6 +117,8 @@ fn junk_is_rejected_never_panics() {
     assert_eq!(protocol::decode(&huge_seal), Err(BadBody(0x0B)));
     assert_eq!(protocol::decode(&[0x00, 0x03, 0x07, 0xC3, 0x28]), Err(BadBody(0x07))); // name not UTF-8
     assert_eq!(protocol::decode(&[0x00, 0x02, 0x06, 0x00]), Err(BadBody(0x06))); // ping with a body
+    assert_eq!(protocol::decode(&[0x00, 0x03, 0x0C, 0x01, 0x00]), Err(BadBody(0x0C))); // one-finger swipe
+    assert_eq!(protocol::decode(&[0x00, 0x03, 0x0C, 0x03, 0x04]), Err(BadBody(0x0C))); // no such direction
     assert_eq!(protocol::decode(&[0x00, 0x05, 0x02, 0x00, 0x04, 0x10, 0x01]), Err(BadBody(0x02))); // unknown mod bit
     assert_eq!(protocol::decode(&[0x00, 0x05, 0x02, 0x00, 0x04, 0x00, 0x02]), Err(BadBody(0x02))); // down = 2
     let nan = [&[0x00, 0x09, 0x03][..], &f32::NAN.to_be_bytes(), &0f32.to_be_bytes()].concat();
@@ -151,4 +157,13 @@ fn versions_must_match() {
 fn encode_clips_to_what_decode_accepts() {
     let big = Message::Sealed { bytes: vec![1; 1000] };
     assert_eq!(protocol::decode(&protocol::encode(&big)), Ok(Message::Sealed { bytes: vec![1; protocol::MAX_SEALED] }));
+}
+
+#[test]
+fn a_swipe_with_too_many_fingers_is_clamped_not_refused() {
+    let ten = Message::Swipe { fingers: 10, direction: Direction::Right };
+    assert_eq!(
+        protocol::decode(&protocol::encode(&ten)),
+        Ok(Message::Swipe { fingers: 5, direction: Direction::Right })
+    );
 }

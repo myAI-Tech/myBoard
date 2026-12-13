@@ -24,7 +24,8 @@ hosts/linux/
 docs/           DSL.md (the board and theme files), HOW_IT_STAYS_PRIVATE.md (pairing,
                 encryption and the wire format in plain words), PRIVACY.md (the guarantees
                 and where each is enforced), BRIDGE.md (the USB dongle spec and Mac shipping),
-                DEVICE_NOTES.md (what the hardware taught us); DESIGN.md to come
+                DEVICE_NOTES.md (what the hardware taught us), REAR_TRACKPAD.md (the open
+                Duo's back screen as trackpad, thumbs on the keys); DESIGN.md to come
 prototype/swift/  the Duo Keys Swift prototype, kept as reference until replaced
 ```
 

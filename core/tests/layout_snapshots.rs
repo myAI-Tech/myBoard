@@ -128,6 +128,24 @@ fn duo_open() {
 }
 
 #[test]
+fn duo_thumbs() {
+    // The Duo open with the back screen as trackpad: no trackpad on the front, so the keys
+    // are bigger than `split` gets on the same screen, and each half stays on its own panel.
+    let thumbs = run("duo-thumbs", &DUO_OPEN);
+    let lib = Library::builtin();
+    let split = layout::layout(
+        lib.board("split").unwrap(),
+        &Screen { size: DUO_OPEN.size, points_per_mm: DUO_OPEN.points_per_mm, hinge: DUO_OPEN.hinge },
+        &[],
+    );
+    assert!(thumbs.trackpad.is_empty());
+    assert!(thumbs.pitch > split.pitch, "{} vs {}", thumbs.pitch, split.pitch);
+    let hinge = DUO_OPEN.hinge.unwrap();
+    assert!(thumbs.keys.iter().filter(|k| k.side == Side::Left).all(|k| k.rect.max_x() <= hinge.x));
+    assert!(thumbs.keys.iter().filter(|k| k.side == Side::Right).all(|k| k.rect.x >= hinge.max_x()));
+}
+
+#[test]
 fn iphone_air() {
     let l = run("iphone-landscape", &IPHONE_AIR);
     // Return is 2u by 2u.

@@ -605,13 +605,15 @@ pub enum Posture {
     DuoOpen,
     /// The Duo folded shut: its outer screen.
     DuoClosed,
+    /// The Duo opened, its back screen used as the trackpad and the front all keys.
+    DuoThumbs,
     /// An iPad.
     Pad,
 }
 
 impl Posture {
-    pub const ALL: [Posture; 5] =
-        [Posture::Slab, Posture::OneHanded, Posture::DuoOpen, Posture::DuoClosed, Posture::Pad];
+    pub const ALL: [Posture; 6] =
+        [Posture::Slab, Posture::OneHanded, Posture::DuoOpen, Posture::DuoClosed, Posture::DuoThumbs, Posture::Pad];
 
     pub fn name(self) -> &'static str {
         match self {
@@ -619,6 +621,7 @@ impl Posture {
             Posture::OneHanded => "one-handed",
             Posture::DuoOpen => "duo-open",
             Posture::DuoClosed => "duo-closed",
+            Posture::DuoThumbs => "duo-thumbs",
             Posture::Pad => "pad",
         }
     }

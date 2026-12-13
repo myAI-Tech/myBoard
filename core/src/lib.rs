@@ -13,6 +13,7 @@
 //! | [`reach`]    | which characters a board can type                                    |
 //! | [`layout`]   | (board, screen, reserved areas) -> a rectangle per key               |
 //! | [`input`]    | the touch reducer: (state, touch) -> (new state, messages to send)   |
+//! | [`rearpad`]  | the open Duo's back screen as a trackpad: taps, scrolls, swipes      |
 //! | [`protocol`] | the wire format between phone and host, as bytes                     |
 //! | [`pairing`]  | 6-digit code -> a strong key both ends keep (SPAKE2)                 |
 //! | [`channel`]  | the encrypted link on that key (Noise handshake, sealed frames)      |
@@ -34,6 +35,7 @@ pub mod pairing;
 pub mod privacy;
 pub mod protocol;
 pub mod reach;
+pub mod rearpad;
 pub mod theme;
 
 /// The style files that ship with myBoard, built into the library so apps and tests can load
@@ -43,6 +45,7 @@ pub mod builtin {
     pub const BOARDS: &[&str] = &[
         include_str!("../../style/boards/split.toml"),
         include_str!("../../style/boards/duo-closed.toml"),
+        include_str!("../../style/boards/duo-thumbs.toml"),
         include_str!("../../style/boards/iphone-landscape.toml"),
     ];
     /// `style/boards/index.toml`: which board each posture uses.

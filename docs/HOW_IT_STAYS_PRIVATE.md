@@ -129,7 +129,7 @@ is, then the contents. This is the whole conversation:
 | Pair (first time only) | `Pair`: SPAKE2 message | `Pair`: SPAKE2 message | Yes, but useless without the code *and* the random numbers |
 | | `Confirm`: fingerprint | `Confirm`: fingerprint | Yes, but useless without the secret |
 | Connect | `Noise`: handshake 1 | `Noise`: handshake 2 | Yes, but useless without the paired key |
-| Use | `Sealed`: your name, keys, pointer, clicks | `Sealed`: pings | **No.** Only the two devices can open these. |
+| Use | `Sealed`: your name, keys, pointer, clicks, scrolls, swipes | `Sealed`: pings | **No.** Only the two devices can open these. |
 
 The exact bytes of each frame are in [`core/src/protocol.rs`](../core/src/protocol.rs), and
 [`core/tests/protocol.rs`](../core/tests/protocol.rs) pins them down byte for byte, so apps

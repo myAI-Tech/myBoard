@@ -3,4 +3,5 @@ slab       = "iphone-landscape"
 one-handed = "split"
 duo-open   = "split"
 duo-closed = "duo-closed"
+duo-thumbs = "duo-thumbs"   # the Duo open, back screen as the trackpad
 pad        = "split"

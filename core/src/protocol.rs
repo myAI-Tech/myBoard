@@ -26,6 +26,7 @@
 //! | 0x09 | `Confirm` | a pairing confirmation (32 bytes)                                 |
 //! | 0x0A | `Noise`   | a Noise handshake message (1 to 128 bytes)                        |
 //! | 0x0B | `Sealed`  | another whole frame, encrypted, plus a 16-byte tag (1 to 256 bytes) |
+//! | 0x0C | `Swipe`   | fingers u8 (2 to 5), direction u8 (0 left, 1 right, 2 up, 3 down)   |
 //!
 //! ## Versions
 //!
@@ -41,13 +42,15 @@
 //!
 //! Only the handshake travels in the clear: `Hello`, then either pairing (`Pair`, `Confirm`)
 //! or straight to the encrypted channel (`Noise`). After that, every frame is `Sealed`, and
-//! everything you type or point (`Key`, `Pointer`, `Button`, `Scroll`, `Ping`, and the phone's
+//! everything you type or point (`Key`, `Pointer`, `Button`, `Scroll`, `Swipe`, `Ping`, and the phone's
 //! `Name`) travels only inside one. [`Message::travels_sealed`] says which layer a message
 //! belongs to; a host drops any event that arrives in the clear, and [`crate::channel::open`]
 //! refuses handshake frames inside a seal.
 //!
 //! Version 2 (this one) added the encrypted channel: `Hello` lost its nonce and name, and the
 //! name moved into the sealed `Name` frame. It isn't compatible with the Duo Keys prototype.
+//! `Swipe` (0x0C) is a new kind, not a changed body, so it didn't need a new version: a host
+//! that doesn't know it skips it.
 
 use crate::keys::Modifiers;
 
@@ -71,6 +74,7 @@ pub mod kind {
     pub const CONFIRM: u8 = 0x09;
     pub const NOISE: u8 = 0x0A;
     pub const SEALED: u8 = 0x0B;
+    pub const SWIPE: u8 = 0x0C;
 }
 
 /// The longest SPAKE2 message a `Pair` frame carries (it is 33 bytes today).
@@ -106,6 +110,38 @@ impl MouseButton {
     }
 }
 
+/// Which way a swipe went, as the person sees it (the rear trackpad already mirrors it).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Direction {
+    Left,
+    Right,
+    Up,
+    Down,
+}
+
+impl Direction {
+    pub fn to_byte(self) -> u8 {
+        match self {
+            Direction::Left => 0,
+            Direction::Right => 1,
+            Direction::Up => 2,
+            Direction::Down => 3,
+        }
+    }
+    pub fn from_byte(b: u8) -> Option<Direction> {
+        match b {
+            0 => Some(Direction::Left),
+            1 => Some(Direction::Right),
+            2 => Some(Direction::Up),
+            3 => Some(Direction::Down),
+            _ => None,
+        }
+    }
+}
+
+/// The fewest and most fingers a `Swipe` can carry.
+pub const SWIPE_FINGERS: std::ops::RangeInclusive<u8> = 2..=5;
+
 /// One message.
 #[derive(Debug, Clone, PartialEq)]
 pub enum Message {
@@ -119,6 +155,10 @@ pub enum Message {
     Button { button: MouseButton, down: bool },
     /// Scroll by (dx, dy) points.
     Scroll { dx: f32, dy: f32 },
+    /// A multi-finger swipe (three fingers left, say). The phone says what the fingers did;
+    /// each host turns it into its own action (switch desktop, show all windows, ...), because
+    /// only the host knows which OS it is.
+    Swipe { fingers: u8, direction: Direction },
     /// Keeps the link alive; does nothing.
     Ping,
     /// The phone's name, to show on the host ("Connected to ..."). Sent sealed, first.
@@ -142,6 +182,7 @@ impl Message {
             | Message::Pointer { .. }
             | Message::Button { .. }
             | Message::Scroll { .. }
+            | Message::Swipe { .. }
             | Message::Ping
             | Message::Name { .. } => true,
             Message::Hello { .. }
@@ -198,6 +239,10 @@ fn encode_body(msg: &Message) -> (u8, Vec<u8>) {
         Message::Pointer { dx, dy } => (kind::POINTER, pair(*dx, *dy)),
         Message::Button { button, down } => (kind::BUTTON, vec![button.to_byte(), u8::from(*down)]),
         Message::Scroll { dx, dy } => (kind::SCROLL, pair(*dx, *dy)),
+        // Finger counts outside SWIPE_FINGERS are clamped into it, so decode accepts them.
+        Message::Swipe { fingers, direction } => {
+            (kind::SWIPE, vec![(*fingers).clamp(*SWIPE_FINGERS.start(), *SWIPE_FINGERS.end()), direction.to_byte()])
+        }
         Message::Ping => (kind::PING, vec![]),
         Message::Name { name } => (kind::NAME, clip_utf8(name, MAX_NAME).as_bytes().to_vec()),
         // Variable-length bodies are clipped to their limits, so encode never makes a frame
@@ -264,6 +309,13 @@ fn decode_body(k: u8, body: &[u8]) -> Result<Message, DecodeError> {
             Ok(Message::Button { button: MouseButton::from_byte(b).ok_or(bad)?, down: flag(d)? })
         }
         kind::SCROLL => floats(body).map(|(dx, dy)| Message::Scroll { dx, dy }),
+        kind::SWIPE => {
+            let [f, d]: [u8; 2] = body.try_into().map_err(|_| bad)?;
+            if !SWIPE_FINGERS.contains(&f) {
+                return Err(bad);
+            }
+            Ok(Message::Swipe { fingers: f, direction: Direction::from_byte(d).ok_or(bad)? })
+        }
         kind::PING if body.is_empty() => Ok(Message::Ping),
         kind::PING => Err(bad),
         kind::NAME if body.len() <= MAX_NAME => {

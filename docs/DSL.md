@@ -11,6 +11,7 @@ style/
     split.toml              Duo open, iPad, phone upright
     iphone-landscape.toml   phone sideways: halves at the edges, 2u x 2u Return
     duo-closed.toml         the closed Duo's outer screen: one block
+    duo-thumbs.toml         Duo open, back screen as trackpad: all keys on the front
   themes/
     default.toml            colours, key shape, top bar, feel
 ```
@@ -173,6 +174,7 @@ slab       = "iphone-landscape"   # a phone held sideways
 one-handed = "split"              # a phone held upright
 duo-open   = "split"              # the Duo opened flat
 duo-closed = "duo-closed"         # the Duo's outer screen
+duo-thumbs = "duo-thumbs"         # the Duo open, its back screen as the trackpad
 pad        = "split"              # an iPad
 ```
 
