@@ -16,13 +16,14 @@ style/          The shared look and layouts, as plain files (see docs/DSL.md)
   boards/index.toml  which board each posture (slab, duo-open, ...) uses
 core/           myboard-core (Rust): everything that isn't drawing or OS input
                   DSL parser, layout engine, touch/mode reducer, wire protocol,
-                  pairing. Pure and tested.
+                  pairing, the encrypted channel, privacy rules. Pure and tested.
 shells/ios/     iPhone, iPad, Surface Duo: a thin SwiftUI app over the core (UniFFI)
 hosts/macos/    the computer side: a small tray app that pairs and types/clicks
 hosts/windows/    (CGEvent / SendInput / uinput), one per OS, all on the core
 hosts/linux/
-docs/           DSL.md (the board and theme files), PRIVACY.md (the guarantees and where
-                each is enforced), BRIDGE.md (the USB dongle spec and Mac shipping),
+docs/           DSL.md (the board and theme files), HOW_IT_STAYS_PRIVATE.md (pairing,
+                encryption and the wire format in plain words), PRIVACY.md (the guarantees
+                and where each is enforced), BRIDGE.md (the USB dongle spec and Mac shipping),
                 DEVICE_NOTES.md (what the hardware taught us); DESIGN.md to come
 prototype/swift/  the Duo Keys Swift prototype, kept as reference until replaced
 ```
@@ -45,9 +46,19 @@ and its tests:
 | `layout`    | (board, screen, reserved rects) -> a rectangle per key, plus trackpad areas  |
 | `input`     | the touch reducer: (state, touch) -> (new state, messages to send)           |
 | `protocol`  | the versioned wire format (Hello, Key, Pointer, Button, Scroll, Ping)        |
-| `pairing`   | 6-digit code -> pre-shared key (HKDF-SHA256), and HMAC proofs                |
 
-Next: encryption on the wire, then the iOS shell and the macOS host on top of the core.
+**Milestone 2 (done): the encrypted channel**, also in the core. How it works, in plain words:
+[docs/HOW_IT_STAYS_PRIVATE.md](docs/HOW_IT_STAYS_PRIVATE.md).
+
+| module      | what it does                                                                 |
+|-------------|------------------------------------------------------------------------------|
+| `pairing`   | 6-digit code -> a strong key both devices keep (SPAKE2, then confirmations)  |
+| `channel`   | each connection: a Noise `NNpsk0` handshake on that key, then sealed frames  |
+| `privacy`   | local-network check, log redaction, what may arrive unencrypted              |
+
+Protocol version 2 adds the handshake frames (Pair, Confirm, Noise, Sealed, Name).
+
+Next: the iOS shell and the macOS host on top of the core.
 
 ## Building and testing
 

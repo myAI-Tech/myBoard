@@ -1,14 +1,12 @@
-//! The wire protocol and pairing: golden byte vectors (the exact bytes each message must be, so
-//! the Swift/Kotlin/C# apps can be checked against the same numbers), round trips, streaming,
-//! and junk.
+//! The wire protocol: golden byte vectors (the exact bytes each message must be, so the
+//! Swift/Kotlin/C# apps can be checked against the same numbers), round trips, streaming, and
+//! junk. Pairing and the encrypted channel over the wire are in `link.rs`.
 
 use myboard_core::keys::Modifiers;
-use myboard_core::pairing::{self, PairingCode, Role};
 use myboard_core::protocol::{self, DecodeError, Message, MouseButton};
 
 /// Every message and the exact bytes it encodes to.
 fn golden() -> Vec<(Message, Vec<u8>)> {
-    let nonce: [u8; 16] = std::array::from_fn(|i| i as u8);
     vec![
         // Key down `a` (HID 0x04) with Shift: len 5, kind 2, usage 0x0004, mods 0x02, down 1.
         (
@@ -33,11 +31,17 @@ fn golden() -> Vec<(Message, Vec<u8>)> {
             vec![0x00, 0x09, 0x05, 0x00, 0x00, 0x00, 0x00, 0xC2, 0x20, 0x00, 0x00],
         ),
         (Message::Ping, vec![0x00, 0x01, 0x06]),
-        // Hello v1, nonce 00..0f, name "Duo": len 24, kind 1, "MB", 1, nonce, 3, "Duo".
-        (
-            Message::Hello { version: 1, nonce, name: "Duo".into() },
-            [&[0x00, 0x18, 0x01, b'M', b'B', 0x01][..], &nonce, &[0x03, b'D', b'u', b'o']].concat(),
-        ),
+        // Hello v2: len 4, kind 1, "MB", 2.
+        (Message::Hello { version: 2 }, vec![0x00, 0x04, 0x01, b'M', b'B', 0x02]),
+        // Name "Duo": len 4, kind 7, "Duo".
+        (Message::Name { name: "Duo".into() }, vec![0x00, 0x04, 0x07, b'D', b'u', b'o']),
+        // Pair with a 3-byte message (real ones are 33): len 4, kind 8.
+        (Message::Pair { msg: vec![0x41, 0xAA, 0xBB] }, vec![0x00, 0x04, 0x08, 0x41, 0xAA, 0xBB]),
+        // Confirm: len 33, kind 9, 32 bytes.
+        (Message::Confirm { proof: [0x5A; 32] }, [&[0x00, 0x21, 0x09][..], &[0x5A; 32]].concat()),
+        // Noise and Sealed carry their bytes as they are: kinds 0x0A and 0x0B.
+        (Message::Noise { msg: vec![1, 2] }, vec![0x00, 0x03, 0x0A, 0x01, 0x02]),
+        (Message::Sealed { bytes: vec![9; 17] }, [&[0x00, 0x12, 0x0B][..], &[9; 17]].concat()),
     ]
 }
 
@@ -61,7 +65,9 @@ fn every_message_round_trips() {
         Message::Key { usage: 0x04, mods: Modifiers::SHIFT | Modifiers::COMMAND, down: true },
         Message::Pointer { dx: -3.5, dy: 12.25 },
         Message::Button { button: MouseButton::Middle, down: false },
-        Message::Hello { version: protocol::VERSION, nonce: [0xAB; 16], name: "Sean’s phone ✨".into() },
+        Message::Hello { version: protocol::VERSION },
+        Message::Name { name: "Sean’s phone ✨".into() },
+        Message::Sealed { bytes: vec![0xAB; protocol::MAX_SEALED] },
     ];
     for msg in golden().into_iter().map(|(m, _)| m).chain(more) {
         assert_eq!(protocol::decode(&protocol::encode(&msg)), Ok(msg.clone()));
@@ -71,9 +77,9 @@ fn every_message_round_trips() {
 #[test]
 fn a_long_name_is_clipped_on_a_character_boundary() {
     let long = "é".repeat(40); // 80 bytes
-    let bytes = protocol::encode(&Message::Hello { version: 1, nonce: [0; 16], name: long });
+    let bytes = protocol::encode(&Message::Name { name: long });
     match protocol::decode(&bytes) {
-        Ok(Message::Hello { name, .. }) => assert_eq!(name, "é".repeat(32)),
+        Ok(Message::Name { name }) => assert_eq!(name, "é".repeat(32)),
         other => panic!("{other:?}"),
     }
 }
@@ -98,13 +104,20 @@ fn junk_is_rejected_never_panics() {
     use DecodeError::*;
     assert_eq!(protocol::decode(&[]), Err(Short));
     assert_eq!(protocol::decode(&[0x00, 0x05, 0x02, 0x00]), Err(Length));
-    assert_eq!(protocol::decode(&[0x00, 0x01, 0x09]), Err(UnknownKind(0x09)));
+    assert_eq!(protocol::decode(&[0x00, 0x01, 0x7E]), Err(UnknownKind(0x7E)));
+    assert_eq!(protocol::decode(&[0x00, 0x05, 0x01, b'M', b'B', 0x02, 0x00]), Err(BadBody(0x01))); // hello too long
+    assert_eq!(protocol::decode(&[0x00, 0x01, 0x08]), Err(BadBody(0x08))); // empty pair
+    assert_eq!(protocol::decode(&[0x00, 0x02, 0x09, 0x00]), Err(BadBody(0x09))); // short confirm
+    assert_eq!(protocol::decode(&[0x00, 0x01, 0x0B]), Err(BadBody(0x0B))); // empty seal
+    let huge_seal = [&[0x01, 0x02, 0x0B][..], &[0; 0x101]].concat();
+    assert_eq!(protocol::decode(&huge_seal), Err(BadBody(0x0B)));
+    assert_eq!(protocol::decode(&[0x00, 0x03, 0x07, 0xC3, 0x28]), Err(BadBody(0x07))); // name not UTF-8
     assert_eq!(protocol::decode(&[0x00, 0x02, 0x06, 0x00]), Err(BadBody(0x06))); // ping with a body
     assert_eq!(protocol::decode(&[0x00, 0x05, 0x02, 0x00, 0x04, 0x10, 0x01]), Err(BadBody(0x02))); // unknown mod bit
     assert_eq!(protocol::decode(&[0x00, 0x05, 0x02, 0x00, 0x04, 0x00, 0x02]), Err(BadBody(0x02))); // down = 2
     let nan = [&[0x00, 0x09, 0x03][..], &f32::NAN.to_be_bytes(), &0f32.to_be_bytes()].concat();
     assert_eq!(protocol::decode(&nan), Err(BadBody(0x03)));
-    let mut wrong_magic = protocol::encode(&Message::Hello { version: 1, nonce: [0; 16], name: String::new() });
+    let mut wrong_magic = protocol::encode(&Message::Hello { version: 2 });
     wrong_magic[3] = b'X';
     assert_eq!(protocol::decode(&wrong_magic), Err(BadMagic));
     // Every prefix of every golden frame, and every single-byte change, decodes without a panic.
@@ -131,55 +144,11 @@ fn an_unknown_kind_in_a_stream_is_skipped_not_fatal() {
 fn versions_must_match() {
     assert!(protocol::check_version(protocol::VERSION).is_ok());
     let e = protocol::check_version(9).unwrap_err();
-    assert_eq!(e.to_string(), "peer speaks protocol version 9; this build speaks 1");
-}
-
-fn hex(bytes: &[u8]) -> String {
-    bytes.iter().map(|b| format!("{b:02x}")).collect()
+    assert_eq!(e.to_string(), "peer speaks protocol version 9; this build speaks 2");
 }
 
 #[test]
-fn pairing_matches_the_reference_vectors() {
-    // Reference values computed independently with Python's standard library (hmac, hashlib):
-    // HKDF-SHA256(ikm = "123456", salt = 01*16 || 02*16, info = "myboard pairing v1").
-    let (c, s) = ([0x01; 16], [0x02; 16]);
-    let psk = pairing::derive_psk(PairingCode::parse("123456").unwrap(), &c, &s);
-    assert_eq!(hex(psk.as_bytes()), "bd2302a751c27a33df5c43cf13a951a14c8717fb4493e022912794ee63dd38ed");
-    assert_eq!(
-        hex(&pairing::proof(&psk, Role::Phone, &c, &s)),
-        "46e1c88beb6c28b8129fee67d6cd14c2efe48189d71090490d6b554eb54569c0"
-    );
-    assert_eq!(
-        hex(&pairing::proof(&psk, Role::Host, &c, &s)),
-        "5d02779c13056a4bd42395a2d1464d57578a03648448a523a0c9fb7bb8a5585e"
-    );
-}
-
-#[test]
-fn a_full_handshake_over_the_wire() {
-    // The phone says hello with its nonce; both ends derive the key from the code; each proof
-    // checks out on the other side.
-    let client = [7u8; 16];
-    let hello =
-        protocol::decode(&protocol::encode(&Message::Hello { version: 1, nonce: client, name: "Duo".into() })).unwrap();
-    let Message::Hello { nonce, version, .. } = hello else { panic!() };
-    assert!(protocol::check_version(version).is_ok());
-    let server = [9u8; 16];
-    let code = PairingCode::parse("042917").unwrap();
-    let (phone_key, host_key) =
-        (pairing::derive_psk(code, &client, &server), pairing::derive_psk(code, &nonce, &server));
-    assert!(pairing::verify(
-        &pairing::proof(&phone_key, Role::Phone, &client, &server),
-        &host_key,
-        Role::Phone,
-        &nonce,
-        &server
-    ));
-    assert!(pairing::verify(
-        &pairing::proof(&host_key, Role::Host, &nonce, &server),
-        &phone_key,
-        Role::Host,
-        &client,
-        &server
-    ));
+fn encode_clips_to_what_decode_accepts() {
+    let big = Message::Sealed { bytes: vec![1; 1000] };
+    assert_eq!(protocol::decode(&protocol::encode(&big)), Ok(Message::Sealed { bytes: vec![1; protocol::MAX_SEALED] }));
 }

@@ -15,12 +15,17 @@
 //!
 //! | kind | message   | body                                                              |
 //! |------|-----------|-------------------------------------------------------------------|
-//! | 0x01 | `Hello`   | `"MB"`, version u8, nonce (16 bytes), name length u8, name UTF-8 (<=64 bytes) |
+//! | 0x01 | `Hello`   | `"MB"`, version u8                                                  |
 //! | 0x02 | `Key`     | HID usage u16, modifiers u8, down u8 (1 down / 0 up)              |
 //! | 0x03 | `Pointer` | dx f32, dy f32 (points, +y down)                                  |
 //! | 0x04 | `Button`  | button u8 (0 left, 1 right, 2 middle), down u8                    |
 //! | 0x05 | `Scroll`  | dx f32, dy f32 (+dy scrolls content up, like natural scrolling)   |
 //! | 0x06 | `Ping`    | empty                                                             |
+//! | 0x07 | `Name`    | the phone's name, UTF-8 (<= 64 bytes); sent sealed                |
+//! | 0x08 | `Pair`    | a SPAKE2 message (1 to 64 bytes)                                  |
+//! | 0x09 | `Confirm` | a pairing confirmation (32 bytes)                                 |
+//! | 0x0A | `Noise`   | a Noise handshake message (1 to 128 bytes)                        |
+//! | 0x0B | `Sealed`  | another whole frame, encrypted, plus a 16-byte tag (1 to 256 bytes) |
 //!
 //! ## Versions
 //!
@@ -32,18 +37,25 @@
 //! Decoding never trusts the bytes: wrong lengths, unknown modifier bits, non-finite floats and
 //! bad UTF-8 are all errors, never panics.
 //!
-//! Encryption (wrapping these frames once paired) comes in a later milestone; see
-//! [`crate::pairing`] for the key it will use.
+//! ## Two layers
+//!
+//! Only the handshake travels in the clear: `Hello`, then either pairing (`Pair`, `Confirm`)
+//! or straight to the encrypted channel (`Noise`). After that, every frame is `Sealed`, and
+//! everything you type or point (`Key`, `Pointer`, `Button`, `Scroll`, `Ping`, and the phone's
+//! `Name`) travels only inside one. [`Message::travels_sealed`] says which layer a message
+//! belongs to; a host drops any event that arrives in the clear, and [`crate::channel::open`]
+//! refuses handshake frames inside a seal.
+//!
+//! Version 2 (this one) added the encrypted channel: `Hello` lost its nonce and name, and the
+//! name moved into the sealed `Name` frame. It isn't compatible with the Duo Keys prototype.
 
 use crate::keys::Modifiers;
 
 /// The protocol version this build speaks.
-pub const VERSION: u8 = 1;
+pub const VERSION: u8 = 2;
 /// The first two bytes of a `Hello` body: "MB" for myBoard.
 pub const MAGIC: [u8; 2] = *b"MB";
-/// Bytes in a `Hello` nonce.
-pub const NONCE_LEN: usize = 16;
-/// The longest device name a `Hello` carries, in bytes.
+/// The longest device name a `Name` frame carries, in bytes.
 pub const MAX_NAME: usize = 64;
 
 /// Frame kinds.
@@ -54,7 +66,19 @@ pub mod kind {
     pub const BUTTON: u8 = 0x04;
     pub const SCROLL: u8 = 0x05;
     pub const PING: u8 = 0x06;
+    pub const NAME: u8 = 0x07;
+    pub const PAIR: u8 = 0x08;
+    pub const CONFIRM: u8 = 0x09;
+    pub const NOISE: u8 = 0x0A;
+    pub const SEALED: u8 = 0x0B;
 }
+
+/// The longest SPAKE2 message a `Pair` frame carries (it is 33 bytes today).
+pub const MAX_PAIR: usize = 64;
+/// The longest Noise handshake message a `Noise` frame carries (48 bytes today).
+pub const MAX_NOISE: usize = 128;
+/// The longest sealed frame: an inner frame plus the 16-byte tag, with room to spare.
+pub const MAX_SEALED: usize = 256;
 
 /// A mouse button.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -85,9 +109,8 @@ impl MouseButton {
 /// One message.
 #[derive(Debug, Clone, PartialEq)]
 pub enum Message {
-    /// The phone introduces itself: the protocol version, a fresh random nonce (for pairing),
-    /// and a name to show on the host.
-    Hello { version: u8, nonce: [u8; NONCE_LEN], name: String },
+    /// The phone's first frame (in the clear): which protocol version it speaks.
+    Hello { version: u8 },
     /// A key went down or up: its USB HID usage (page 0x07) and the modifiers held.
     Key { usage: u16, mods: Modifiers, down: bool },
     /// Move the pointer by (dx, dy) points.
@@ -98,6 +121,36 @@ pub enum Message {
     Scroll { dx: f32, dy: f32 },
     /// Keeps the link alive; does nothing.
     Ping,
+    /// The phone's name, to show on the host ("Connected to ..."). Sent sealed, first.
+    Name { name: String },
+    /// A SPAKE2 pairing message (see [`crate::pairing`]).
+    Pair { msg: Vec<u8> },
+    /// A pairing confirmation (see [`crate::pairing::confirmation`]).
+    Confirm { proof: [u8; 32] },
+    /// A Noise handshake message (see [`crate::channel`]).
+    Noise { msg: Vec<u8> },
+    /// An encrypted frame: another whole frame inside, sealed (see [`crate::channel::seal`]).
+    Sealed { bytes: Vec<u8> },
+}
+
+impl Message {
+    /// Whether this message may only travel inside a `Sealed` frame. True for everything you
+    /// type or point and for the phone's name; false for the handshake frames.
+    pub fn travels_sealed(&self) -> bool {
+        match self {
+            Message::Key { .. }
+            | Message::Pointer { .. }
+            | Message::Button { .. }
+            | Message::Scroll { .. }
+            | Message::Ping
+            | Message::Name { .. } => true,
+            Message::Hello { .. }
+            | Message::Pair { .. }
+            | Message::Confirm { .. }
+            | Message::Noise { .. }
+            | Message::Sealed { .. } => false,
+        }
+    }
 }
 
 /// Why some bytes aren't a valid frame.
@@ -138,10 +191,7 @@ pub fn encode(msg: &Message) -> Vec<u8> {
 fn encode_body(msg: &Message) -> (u8, Vec<u8>) {
     let pair = |a: f32, b: f32| [a.to_be_bytes(), b.to_be_bytes()].concat();
     match msg {
-        Message::Hello { version, nonce, name } => {
-            let name = clip_utf8(name, MAX_NAME);
-            (kind::HELLO, [&MAGIC[..], &[*version], nonce, &[name.len() as u8], name.as_bytes()].concat())
-        }
+        Message::Hello { version } => (kind::HELLO, [&MAGIC[..], &[*version]].concat()),
         Message::Key { usage, mods, down } => {
             (kind::KEY, [&usage.to_be_bytes()[..], &[mods.bits(), u8::from(*down)]].concat())
         }
@@ -149,7 +199,19 @@ fn encode_body(msg: &Message) -> (u8, Vec<u8>) {
         Message::Button { button, down } => (kind::BUTTON, vec![button.to_byte(), u8::from(*down)]),
         Message::Scroll { dx, dy } => (kind::SCROLL, pair(*dx, *dy)),
         Message::Ping => (kind::PING, vec![]),
+        Message::Name { name } => (kind::NAME, clip_utf8(name, MAX_NAME).as_bytes().to_vec()),
+        // Variable-length bodies are clipped to their limits, so encode never makes a frame
+        // that decode would refuse.
+        Message::Pair { msg } => (kind::PAIR, clip(msg, MAX_PAIR)),
+        Message::Confirm { proof } => (kind::CONFIRM, proof.to_vec()),
+        Message::Noise { msg } => (kind::NOISE, clip(msg, MAX_NOISE)),
+        Message::Sealed { bytes } => (kind::SEALED, clip(bytes, MAX_SEALED)),
     }
+}
+
+/// At most the first `max` bytes.
+fn clip(bytes: &[u8], max: usize) -> Vec<u8> {
+    bytes[..bytes.len().min(max)].to_vec()
 }
 
 /// The longest prefix of `s` that's at most `max` bytes and still valid UTF-8.
@@ -188,14 +250,8 @@ fn decode_body(k: u8, body: &[u8]) -> Result<Message, DecodeError> {
             if *magic != MAGIC {
                 return Err(DecodeError::BadMagic);
             }
-            let (&version, b) = b.split_first().ok_or(bad)?;
-            let (nonce, b) = b.split_first_chunk::<NONCE_LEN>().ok_or(bad)?;
-            let (&n, name) = b.split_first().ok_or(bad)?;
-            if name.len() != usize::from(n) || name.len() > MAX_NAME {
-                return Err(bad);
-            }
-            let name = std::str::from_utf8(name).map_err(|_| bad)?.to_string();
-            Ok(Message::Hello { version, nonce: *nonce, name })
+            let [version]: [u8; 1] = b.try_into().map_err(|_| bad)?;
+            Ok(Message::Hello { version })
         }
         kind::KEY => {
             let [hi, lo, m, d]: [u8; 4] = body.try_into().map_err(|_| bad)?;
@@ -210,6 +266,14 @@ fn decode_body(k: u8, body: &[u8]) -> Result<Message, DecodeError> {
         kind::SCROLL => floats(body).map(|(dx, dy)| Message::Scroll { dx, dy }),
         kind::PING if body.is_empty() => Ok(Message::Ping),
         kind::PING => Err(bad),
+        kind::NAME if body.len() <= MAX_NAME => {
+            Ok(Message::Name { name: std::str::from_utf8(body).map_err(|_| bad)?.to_string() })
+        }
+        kind::PAIR if (1..=MAX_PAIR).contains(&body.len()) => Ok(Message::Pair { msg: body.to_vec() }),
+        kind::CONFIRM => Ok(Message::Confirm { proof: body.try_into().map_err(|_| bad)? }),
+        kind::NOISE if (1..=MAX_NOISE).contains(&body.len()) => Ok(Message::Noise { msg: body.to_vec() }),
+        kind::SEALED if (1..=MAX_SEALED).contains(&body.len()) => Ok(Message::Sealed { bytes: body.to_vec() }),
+        kind::NAME | kind::PAIR | kind::NOISE | kind::SEALED => Err(bad),
         other => Err(DecodeError::UnknownKind(other)),
     }
 }

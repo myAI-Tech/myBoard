@@ -14,7 +14,9 @@
 //! | [`layout`]   | (board, screen, reserved areas) -> a rectangle per key               |
 //! | [`input`]    | the touch reducer: (state, touch) -> (new state, messages to send)   |
 //! | [`protocol`] | the wire format between phone and host, as bytes                     |
-//! | [`pairing`]  | 6-digit code -> shared key, and the proofs both ends exchange        |
+//! | [`pairing`]  | 6-digit code -> a strong key both ends keep (SPAKE2)                 |
+//! | [`channel`]  | the encrypted link on that key (Noise handshake, sealed frames)      |
+//! | [`privacy`]  | local-network check, log redaction, what may arrive unencrypted      |
 //!
 //! ## A note on style (for readers new to Rust)
 //!
@@ -22,12 +24,14 @@
 //! take values and return new values. Where a function body uses `let mut`, the mutation is
 //! local to that call: callers only ever see inputs go in and results come out.
 
+pub mod channel;
 pub mod dsl;
 pub mod geometry;
 pub mod input;
 pub mod keys;
 pub mod layout;
 pub mod pairing;
+pub mod privacy;
 pub mod protocol;
 pub mod reach;
 pub mod theme;
