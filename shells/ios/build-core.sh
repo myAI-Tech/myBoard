@@ -10,8 +10,9 @@
 #   Generated/lib/<platform>/libmyboard_ffi.a   the compiled core, linked into the app
 set -euo pipefail
 
-# Xcode starts scripts with a bare PATH: add the usual places cargo lives.
-export PATH="$HOME/.cargo/bin:/opt/homebrew/bin:/usr/local/bin:$PATH"
+# Xcode starts scripts with a bare PATH: add the usual places cargo lives. rustup's own
+# folders come first, so its cargo (which can build for iOS) wins over Homebrew's plain `rust`.
+export PATH="$HOME/.cargo/bin:/opt/homebrew/opt/rustup/bin:/usr/local/opt/rustup/bin:/opt/homebrew/bin:/usr/local/bin:$PATH"
 # Xcode's SDKROOT points at the iOS SDK, which breaks building the Mac-side bindings tool.
 unset SDKROOT
 

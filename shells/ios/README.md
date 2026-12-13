@@ -10,9 +10,14 @@ You need a Mac with Xcode, [Homebrew](https://brew.sh), and Rust installed with 
 
 ```bash
 brew install rustup xcodegen
-rustup-init -y            # then open a new Terminal window
+# Homebrew keeps rustup out of the PATH (it clashes with its plain `rust`); put it first:
+echo 'export PATH="/opt/homebrew/opt/rustup/bin:$PATH"' >> ~/.zshrc && source ~/.zshrc
+rustup default stable     # once: installs the stable toolchain
 ./shells/ios/setup.sh     # from the repo root
 ```
+
+`which cargo` should now print `/opt/homebrew/opt/rustup/bin/cargo`. (`setup.sh` and the Xcode
+build step find rustup there by themselves, even without the PATH line.)
 
 `setup.sh` adds the iOS targets to Rust, builds the core, generates `myBoard.xcodeproj` from
 `project.yml` and opens it. Then in Xcode:

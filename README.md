@@ -74,8 +74,8 @@ code. Details: [shells/ios/README.md](shells/ios/README.md) and
 
 ## Building and testing
 
-You need Rust (`brew install rustup && rustup-init`; the iOS app needs rustup rather than
-Homebrew's plain `rust`). From the repo root:
+You need Rust. Use rustup (`brew install rustup`, then see `shells/ios/README.md`): the iOS
+app needs it rather than Homebrew's plain `rust`. From the repo root:
 
 ```bash
 cargo test
