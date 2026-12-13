@@ -31,3 +31,9 @@ import at `DuoKeys` and add a test target if you need to run them.
 Inside the playground app, Duo Keys also needed two hooks: an app delegate answering
 orientations from `OrientationLock.mask`, and a Tools row opening `DuoKeysView(host:)`. The
 standalone `DuoKeysApp.swift` already has both.
+
+## Screenshots
+
+`prototype/screens/DuoKeys*.png` are the prototype's screenshots (phone sideways, one-handed,
+iPad, closed Duo, local network off, standalone app, rows, resizing), copied from the
+Unfold Adventures repo root, where they were never committed.
