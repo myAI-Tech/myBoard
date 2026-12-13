@@ -14,6 +14,7 @@
 //! | [`layout`]   | (board, screen, reserved areas) -> a rectangle per key               |
 //! | [`input`]    | the touch reducer: (state, touch) -> (new state, messages to send)   |
 //! | [`rearpad`]  | the open Duo's back screen as a trackpad: taps, scrolls, swipes      |
+//! | [`gestures`] | reads `style/gestures.toml`: what each two-handed spread does        |
 //! | [`protocol`] | the wire format between phone and host, as bytes                     |
 //! | [`pairing`]  | 6-digit code -> a strong key both ends keep (SPAKE2)                 |
 //! | [`channel`]  | the encrypted link on that key (Noise handshake, sealed frames)      |
@@ -28,6 +29,7 @@
 pub mod channel;
 pub mod dsl;
 pub mod geometry;
+pub mod gestures;
 pub mod input;
 pub mod keys;
 pub mod layout;
@@ -52,4 +54,6 @@ pub mod builtin {
     pub const INDEX: &str = include_str!("../../style/boards/index.toml");
     /// `style/themes/default.toml`: the default look.
     pub const THEME: &str = include_str!("../../style/themes/default.toml");
+    /// `style/gestures.toml`: what each two-handed spread on the back does.
+    pub const GESTURES: &str = include_str!("../../style/gestures.toml");
 }

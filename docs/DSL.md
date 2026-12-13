@@ -14,6 +14,8 @@ style/
     duo-thumbs.toml         Duo open, back screen as trackpad: all keys on the front
   themes/
     default.toml            colours, key shape, top bar, feel
+  gestures.toml             what each two-handed spread on the back does
+                            (see REAR_TRACKPAD.md)
 ```
 
 The core checks every file when it loads and refuses one with a problem, saying which board,

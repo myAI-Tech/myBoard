@@ -1,0 +1,25 @@
+# What the two-handed spread on the open Duo's back does (see docs/REAR_TRACKPAD.md).
+#
+# A spread is two (or three) fingers of each hand moving apart, out from the middle of the back
+# towards the edges. Hold a thumb on the front, off the keys, to pick another slot:
+#
+#   "2"        two fingers each hand         "3"        three fingers each hand
+#   "2+left"   ... with the left thumb held  "3+left"   ...
+#   "2+right"  ... with the right thumb held "3+right"  ...
+#   "2+both"   ... with both thumbs held     "3+both"   ...
+#
+# Each slot does one thing:
+#
+#   "next-layer"        letters -> symbols -> numbers -> letters (the layers the board has)
+#   "letters"           back to plain letters
+#   "sym" / "num"       that layer
+#   "keys:cmd+space"    press a hotkey: modifiers (shift ctrl alt cmd), then one key by its
+#                       board-file name (see docs/DSL.md)
+#
+# Slots left out do nothing. Unknown slots or actions are errors, not ignored.
+
+[spread]
+"2"       = "next-layer"
+"2+left"  = "letters"
+"2+right" = "sym"
+"3"       = "keys:cmd+space"   # Spotlight on a Mac; the Start menu's search on Windows

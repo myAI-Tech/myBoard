@@ -24,6 +24,7 @@ use crate::geometry::Point;
 use crate::keys::{KeyId, Modifiers};
 use crate::layout::Zone;
 use crate::protocol::{Message, MouseButton};
+use crate::rearpad::Thumbs;
 use crate::theme::Feel;
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -53,6 +54,11 @@ pub enum Event {
     Tick(f64),
     /// The Keyboard / Trackpad buttons.
     ChooseMode(Mode),
+    /// Show one layer: plain letters (`None`), Sym or Num. From a gesture (see
+    /// [`crate::gestures`]); the Sym and Num keys still toggle as before.
+    ChooseLayer(Option<LayerName>),
+    /// Go to the next layer this board has: letters, then Sym, then Num, then letters again.
+    NextLayer,
 }
 
 /// What the app does as a result.
@@ -194,6 +200,28 @@ impl InputState {
         held.chain(caps).fold(Modifiers::NONE, Modifiers::union)
     }
 
+    /// The layer showing: `None` for plain letters, or Sym / Num (Num wins if both are on).
+    pub fn layer(&self) -> Option<LayerName> {
+        if self.num {
+            Some(LayerName::Num)
+        } else if self.sym {
+            Some(LayerName::Sym)
+        } else {
+            None
+        }
+    }
+
+    /// Thumbs resting on the front *off the keys* (in the margins, on the hinge), left or right
+    /// of `middle_x`. The app passes this to the rear trackpad (`RearEvent::Thumbs`). A thumb on
+    /// a key doesn't count: it has already typed that key.
+    pub fn thumbs_off_keys(&self, middle_x: f64) -> Thumbs {
+        self.fingers.values().fold(Thumbs::default(), |held, f| match f {
+            Finger::Pending { start, .. } if start.x < middle_x => Thumbs { left: true, ..held },
+            Finger::Pending { .. } => Thumbs { right: true, ..held },
+            _ => held,
+        })
+    }
+
     /// Keys held, for drawing them pressed.
     pub fn pressed(&self) -> BTreeSet<KeyId> {
         self.fingers
@@ -217,6 +245,20 @@ pub fn reduce(state: &InputState, event: &Event, layers: &Layers) -> (InputState
             s.manual_trackpad = m == Mode::Trackpad;
             s.auto_trackpad = false;
             s.last_pointer_time = 0.0;
+            Vec::new()
+        }
+        Event::ChooseLayer(layer) => {
+            s.show_layer(layer);
+            Vec::new()
+        }
+        Event::NextLayer => {
+            // The cycle: letters, then each layer the board has, in order.
+            let cycle: Vec<Option<LayerName>> = std::iter::once(None)
+                .chain([LayerName::Sym, LayerName::Num].map(Some))
+                .filter(|l| l.is_none_or(|n| layers.contains_key(&n)))
+                .collect();
+            let now = cycle.iter().position(|l| *l == s.layer()).unwrap_or(0);
+            s.show_layer(cycle[(now + 1) % cycle.len()]);
             Vec::new()
         }
         Event::Tick(t) => s.tick(t),
@@ -262,6 +304,11 @@ impl InputState {
 
     fn has_pointer_fingers(&self) -> bool {
         self.fingers.values().any(|f| matches!(f, Finger::Pointer { .. } | Finger::ClickButton { .. }))
+    }
+
+    fn show_layer(&mut self, layer: Option<LayerName>) {
+        self.sym = layer == Some(LayerName::Sym);
+        self.num = layer == Some(LayerName::Num);
     }
 
     /// The key actually typed through the Num and Sym layers, and whether to add Shift.
@@ -669,6 +716,35 @@ mod tests {
             g
         });
         assert!(last <= t.pointer_gain * (1.0 + 2.5 * t.acceleration) + 1e-3);
+    }
+
+    #[test]
+    fn gestures_choose_and_cycle_layers() {
+        let mut s = InputState::default();
+        run(&mut s, Event::ChooseLayer(Some(LayerName::Sym)));
+        assert_eq!(s.layer(), Some(LayerName::Sym));
+        // The test board has Sym and Num: letters -> Sym -> Num -> letters.
+        let seen: Vec<_> = (0..3)
+            .map(|_| {
+                run(&mut s, Event::NextLayer);
+                s.layer()
+            })
+            .collect();
+        assert_eq!(seen, [Some(LayerName::Num), None, Some(LayerName::Sym)]);
+        // A board with only Sym skips Num.
+        let only_sym: Layers = layers().into_iter().filter(|(n, _)| *n == LayerName::Sym).collect();
+        let (s2, _) = reduce(&s, &Event::NextLayer, &only_sym);
+        assert_eq!(s2.layer(), None);
+    }
+
+    #[test]
+    fn only_thumbs_off_the_keys_count() {
+        let mut s = InputState::default();
+        run(&mut s, touch(1, Began, 50.0, 300.0, 0.0, Zone::Gap { nearest: None }));
+        run(&mut s, touch(2, Began, 700.0, 300.0, 0.0, Zone::Key(KeyId::K)));
+        assert_eq!(s.thumbs_off_keys(400.0), Thumbs { left: true, right: false });
+        run(&mut s, touch(3, Began, 800.0, 380.0, 0.1, Zone::Gap { nearest: None }));
+        assert_eq!(s.thumbs_off_keys(400.0), Thumbs { left: true, right: true });
     }
 
     #[test]

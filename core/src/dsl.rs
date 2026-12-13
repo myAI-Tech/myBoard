@@ -206,7 +206,7 @@ pub enum LayerName {
 }
 
 impl LayerName {
-    fn from_name(s: &str) -> Option<LayerName> {
+    pub fn from_name(s: &str) -> Option<LayerName> {
         match s {
             "sym" => Some(LayerName::Sym),
             "num" => Some(LayerName::Num),

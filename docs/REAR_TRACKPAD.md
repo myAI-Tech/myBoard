@@ -24,6 +24,9 @@ point and scroll from behind while both thumbs type on a big keyboard across the
 | `Swipe` frame | `core/src/protocol.rs` | kind `0x0C`: fingers (2 to 5) and a direction; sealed like every other event |
 | `duo-thumbs` board | `style/boards/duo-thumbs.toml` | the `split` rows with no front trackpad, so keys grow (11.2 mm vs 9.8 mm on the 860 x 420 pt snapshot) |
 | `duo-thumbs` posture | `style/boards/index.toml` | which board the app shows in this mode |
+| Two-handed spread | `core/src/rearpad.rs` | both hands moving apart on the back: a `Spread` that stays on the phone |
+| Spread slots | `style/gestures.toml`, `core/src/gestures.rs` | what each spread does: switch layer, cycle layers, or press a hotkey |
+| Layer events | `core/src/input.rs` | `ChooseLayer` / `NextLayer` for the keyboard, and `thumbs_off_keys` for the thumb modifiers |
 
 ## Gestures
 
@@ -35,6 +38,8 @@ point and scroll from behind while both thumbs type on a big keyboard across the
 | 3       | middle click  | one swipe: left, right, up or down |
 | 4, 5    | nothing       | one swipe with that many fingers |
 
+| 2 + 2, 3 + 3 | nothing | both hands spread apart from the middle: a slot from `style/gestures.toml` |
+
 - A tap is every finger down and up within 0.25 s, none moving more than 6 pt. It counts the
   most fingers down at once, so a slightly staggered two-finger tap is still a right click.
 - A swipe fires once, when the fingers' average travel passes 40 pt, in the direction it went
@@ -43,6 +48,34 @@ point and scroll from behind while both thumbs type on a big keyboard across the
   then press and drag" on every OS, which is what selecting text needs anyway.
 - Two-finger swipes are scrolling. A separate "two-finger flick = Back/Forward" would fight with
   sideways scrolling, so it's left out until someone misses it.
+
+## Spreads: switching layers and hotkeys with both hands
+
+Put two fingers of each hand near the middle of the back and move the hands apart, towards
+their edges. That's a *spread*. Three fingers per hand is a second spread. Holding a thumb on
+the front while you do it picks another slot, so there are eight slots:
+
+| slot | fingers per hand | thumbs held on the front | shipped default |
+|------|------------------|--------------------------|-----------------|
+| `2` | 2 | none | `next-layer` (letters, symbols, numbers, letters...) |
+| `2+left` | 2 | left | `letters` |
+| `2+right` | 2 | right | `sym` |
+| `2+both` | 2 | both | (nothing) |
+| `3`, `3+left`, `3+right`, `3+both` | 3 | as above | `3` = `keys:cmd+space`; the rest nothing |
+
+Each slot is one line in `style/gestures.toml`: `next-layer`, `letters`, `sym`, `num`, or
+`keys:<modifiers>+<key>` for a hotkey. Unknown slots, actions and key names are errors.
+
+- A spread fires once, when each hand has moved 20 pt outward. Four fingers all moving the same
+  way are still a four-finger swipe, and a spread is never sent to the host as a gesture: the
+  phone acts on it (a hotkey goes over as ordinary sealed key presses).
+- **Thumbs count only when they're off the keys** (the margins round the board, or the
+  hinge). A thumb resting on a key would already have typed that key, so it can't double as a
+  modifier.
+- An **international** layer (accented letters, other alphabets) needs more than a new slot:
+  the wire only carries US key codes today, so typing `é` needs either a text frame the host
+  types as Unicode, or the host's own keyboard layout. That's a separate piece of work.
+- Macros (a sequence of keys) were out of scope in the plan; a slot holds one hotkey.
 
 All the numbers come from the theme's `[feel]` (shared with the front trackpad) plus
 `RearConfig` (`rest_time` 0.5 s, `swipe_distance` 40 pt, grip margin). Expect to tune them on the
@@ -89,7 +122,9 @@ These can't be checked from the core; they're the first things to try on the dev
 3. The grip margin in millimetres, and whether the default rest time feels right.
 4. Whether the `duo-thumbs` board should sit lower on the front (nearer the thumbs) rather than
    centred: the DSL can't anchor a board to the bottom yet.
-5. A way into the mode: a top-bar toggle on the open Duo (`duo-open` to `duo-thumbs` and back).
+5. Where thumbs rest off the keys on the `duo-thumbs` board, and whether that's comfortable
+   while the other fingers spread on the back.
+6. A way into the mode: a top-bar toggle on the open Duo (`duo-open` to `duo-thumbs` and back).
 
 ## Privacy
 

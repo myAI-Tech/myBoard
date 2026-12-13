@@ -15,6 +15,7 @@
 //! | 2       | right click        | scroll                       |
 //! | 3       | middle click       | one `Swipe` (left/right/up/down) per gesture |
 //! | 4, 5    | nothing            | one `Swipe` with that many fingers           |
+//! | 2 + 2, 3 + 3 (both hands) | nothing | spread out from the middle: one [`Spread`] (stays on the phone) |
 //!
 //! A **tap** is every finger down and up within `tap_time`, none of them travelling past
 //! `drag_threshold`. It counts the most fingers that were down at once, so a two-finger tap
@@ -24,6 +25,14 @@
 //! in whichever direction it went furthest. The gesture is then spent until every finger lifts,
 //! so a long swipe never fires twice. What a swipe *does* is the host's choice (see
 //! `docs/REAR_TRACKPAD.md`): the phone only says "three fingers, left".
+//!
+//! A **spread** is both hands at once: two (or three) fingers of each hand on its own half of
+//! the back, moving apart towards their edges. It fires once, when each hand has travelled
+//! half of `swipe_distance` outward, and reports how many fingers each hand used plus which
+//! thumbs were held on the front ([`Thumbs`], told by the app with [`RearEvent::Thumbs`]).
+//! Unlike a swipe it never goes to the host: [`crate::gestures`] turns it into whatever the
+//! person set up (switch to symbols, press a hotkey, ...). Four fingers all moving one way are
+//! still a four-finger swipe.
 //!
 //! ## Holding the device
 //!
@@ -81,12 +90,36 @@ impl RearConfig {
     }
 }
 
+/// Which thumbs are held down on the front while the back gestures.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Default)]
+pub struct Thumbs {
+    pub left: bool,
+    pub right: bool,
+}
+
+/// A two-handed spread (see the module notes): fingers per hand, and the thumbs held.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct Spread {
+    /// 2 or 3.
+    pub per_hand: u8,
+    pub thumbs: Thumbs,
+}
+
 /// What the rear trackpad is told: a touch on the back screen (back-screen points, time in
-/// seconds), or a once-a-frame tick so still fingers can become resting.
+/// seconds), a once-a-frame tick so still fingers can become resting, or which thumbs are now
+/// held on the front (the app sends this whenever that changes).
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub enum RearEvent {
     Touch { id: u32, phase: Phase, at: Point, time: f64 },
     Tick(f64),
+    Thumbs(Thumbs),
+}
+
+/// What the app does as a result: send a message to the host, or act on a spread on the phone.
+#[derive(Debug, Clone, PartialEq)]
+pub enum RearOutput {
+    Send(Message),
+    Spread(Spread),
 }
 
 /// One finger on the back.
@@ -141,6 +174,8 @@ pub struct RearState {
     /// Seconds between the last two motion samples (finger speed, for acceleration).
     sample_gap: f64,
     last_sample: Option<f64>,
+    /// Thumbs held on the front right now.
+    thumbs: Thumbs,
 }
 
 impl RearState {
@@ -157,6 +192,7 @@ impl RearState {
             drag_armed: false,
             sample_gap: 1.0 / 60.0,
             last_sample: None,
+            thumbs: Thumbs::default(),
         }
     }
 
@@ -175,11 +211,15 @@ impl RearState {
 ///
 /// As in [`crate::input::reduce`], it copies the state and small `&mut self` helpers update the
 /// copy: the mutation never escapes this call.
-pub fn reduce(state: &RearState, event: &RearEvent) -> (RearState, Vec<Message>) {
+pub fn reduce(state: &RearState, event: &RearEvent) -> (RearState, Vec<RearOutput>) {
     let mut s = state.clone();
     let out = match *event {
         RearEvent::Tick(t) => {
             s.settle(t);
+            Vec::new()
+        }
+        RearEvent::Thumbs(thumbs) => {
+            s.thumbs = thumbs;
             Vec::new()
         }
         RearEvent::Touch { id, phase, at, time } => {
@@ -215,8 +255,12 @@ fn tap_button(fingers: usize) -> Option<MouseButton> {
     }
 }
 
-fn click(button: MouseButton) -> Vec<Message> {
-    vec![Message::Button { button, down: true }, Message::Button { button, down: false }]
+fn click(button: MouseButton) -> Vec<RearOutput> {
+    [true, false].map(|down| RearOutput::Send(Message::Button { button, down })).to_vec()
+}
+
+fn send(m: Message) -> Vec<RearOutput> {
+    vec![RearOutput::Send(m)]
 }
 
 impl RearState {
@@ -246,7 +290,7 @@ impl RearState {
     }
 
     /// A finger landed: a new gesture if no other finger is gesturing, otherwise it joins in.
-    fn begin(&mut self, id: u32, p: Point, t: f64) -> Vec<Message> {
+    fn begin(&mut self, id: u32, p: Point, t: f64) -> Vec<RearOutput> {
         if !self.config.area.contains(p) {
             self.gripping.insert(id);
             return Vec::new();
@@ -272,7 +316,7 @@ impl RearState {
         (flip(dx, self.config.mirror_x), flip(dy, self.config.mirror_y))
     }
 
-    fn moved(&mut self, id: u32, p: Point, t: f64) -> Vec<Message> {
+    fn moved(&mut self, id: u32, p: Point, t: f64) -> Vec<RearOutput> {
         let Some(&finger) = self.fingers.get(&id) else { return Vec::new() };
         let threshold = self.config.tuning.drag_threshold;
 
@@ -309,17 +353,35 @@ impl RearState {
                     }
                 };
                 match self.act {
-                    Act::Dragging => vec![Message::Button { button: MouseButton::Left, down: true }],
+                    Act::Dragging => send(Message::Button { button: MouseButton::Left, down: true }),
                     Act::Swiping { .. } => self.swipe_step(0.0, 0.0),
                     _ => Vec::new(),
                 }
             }
             Act::Undecided | Act::Spent => Vec::new(),
-            Act::Pointing | Act::Dragging => vec![pointer_move(dx, dy, self.sample_gap, &self.config.tuning)],
+            Act::Pointing | Act::Dragging => send(pointer_move(dx, dy, self.sample_gap, &self.config.tuning)),
             // The sum of both fingers' halves is the centroid's motion: content follows it.
-            Act::Scrolling => vec![Message::Scroll { dx: dx as f32, dy: dy as f32 }],
+            Act::Scrolling => send(Message::Scroll { dx: dx as f32, dy: dy as f32 }),
             Act::Swiping { .. } => self.swipe_step(dx, dy),
         }
+    }
+
+    /// A spread, if the fingers are two hands moving apart: the same number (2 or 3) on each
+    /// half of the back, each hand's average sideways travel at least half `swipe_distance`
+    /// outward. Measured on the back screen's own coordinates: mirroring swaps the hands *and*
+    /// their directions, so "apart" means the same either way.
+    fn spread(&self) -> Option<Spread> {
+        let middle = self.config.area.mid_x();
+        let active = || self.fingers.values().filter(|f| !f.resting);
+        let (left, right): (Vec<&Finger>, Vec<&Finger>) = active().partition(|f| f.start.x < middle);
+        let mean_dx = |hand: &[&Finger]| hand.iter().map(|f| f.last.x - f.start.x).sum::<f64>() / hand.len() as f64;
+        let reach = self.config.swipe_distance / 2.0;
+        let per_hand = left.len();
+        let apart = per_hand == right.len()
+            && (2..=3).contains(&per_hand)
+            && mean_dx(&left) <= -reach
+            && mean_dx(&right) >= reach;
+        apart.then_some(Spread { per_hand: per_hand as u8, thumbs: self.thumbs })
     }
 
     /// How far the gesturing fingers' average position has moved since they landed, as seen
@@ -331,20 +393,23 @@ impl RearState {
         self.mirrored(sx / n, sy / n)
     }
 
-    /// Adds (dx, dy) to a swipe's travel, and fires it once the travel is long enough.
-    fn swipe_step(&mut self, dx: f64, dy: f64) -> Vec<Message> {
+    /// Adds (dx, dy) to a swipe's travel, and fires it (or a spread) once it's far enough.
+    fn swipe_step(&mut self, dx: f64, dy: f64) -> Vec<RearOutput> {
         let Act::Swiping { fingers, travel } = self.act else { return Vec::new() };
         let travel = (travel.0 + dx, travel.1 + dy);
-        if travel.0.hypot(travel.1) >= self.config.swipe_distance {
+        if let Some(spread) = self.spread() {
             self.act = Act::Spent;
-            vec![Message::Swipe { fingers, direction: direction(travel.0, travel.1) }]
+            vec![RearOutput::Spread(spread)]
+        } else if travel.0.hypot(travel.1) >= self.config.swipe_distance {
+            self.act = Act::Spent;
+            send(Message::Swipe { fingers, direction: direction(travel.0, travel.1) })
         } else {
             self.act = Act::Swiping { fingers, travel };
             Vec::new()
         }
     }
 
-    fn end(&mut self, id: u32, t: f64, cancelled: bool) -> Vec<Message> {
+    fn end(&mut self, id: u32, t: f64, cancelled: bool) -> Vec<RearOutput> {
         if self.gripping.remove(&id) {
             return Vec::new();
         }
@@ -364,7 +429,7 @@ impl RearState {
 
         // The last gesturing finger lifted: the gesture is over.
         let out = match self.act {
-            Act::Dragging => vec![Message::Button { button: MouseButton::Left, down: false }],
+            Act::Dragging => send(Message::Button { button: MouseButton::Left, down: false }),
             Act::Undecided if !self.decided && !cancelled && t - self.began <= self.config.tuning.tap_time => {
                 tap_button(self.most).map(click).unwrap_or_default()
             }
@@ -396,17 +461,30 @@ mod tests {
         RearEvent::Touch { id, phase, at: Point::new(x, y), time }
     }
 
-    /// Runs a script of events, returning the final state and everything sent.
-    fn run(s: RearState, events: &[RearEvent]) -> (RearState, Vec<Message>) {
-        events.iter().fold((s, Vec::new()), |(s, mut sent), e| {
-            let (next, out) = reduce(&s, e);
-            sent.extend(out);
-            (next, sent)
+    /// Runs a script of events, returning the final state and everything that came out.
+    fn run_all(s: RearState, events: &[RearEvent]) -> (RearState, Vec<RearOutput>) {
+        events.iter().fold((s, Vec::new()), |(s, mut out), e| {
+            let (next, more) = reduce(&s, e);
+            out.extend(more);
+            (next, out)
         })
     }
 
+    /// The same, keeping only what was sent to the host (and checking nothing else came out).
+    fn run(s: RearState, events: &[RearEvent]) -> (RearState, Vec<Message>) {
+        let (s, out) = run_all(s, events);
+        let sent = out
+            .into_iter()
+            .map(|o| match o {
+                RearOutput::Send(m) => m,
+                other => panic!("expected only messages, got {other:?}"),
+            })
+            .collect();
+        (s, sent)
+    }
+
     fn clicks(button: MouseButton) -> Vec<Message> {
-        click(button)
+        [true, false].map(|down| Message::Button { button, down }).to_vec()
     }
 
     /// `fingers` fingers land together at x = 100, 140, 180 ..., all at y = 150.
@@ -585,6 +663,62 @@ mod tests {
         let (_, sent) = run(pad(), &script);
         assert!(matches!(sent.last(), Some(Message::Scroll { .. })), "{sent:?}");
         assert!(!sent.iter().any(|m| matches!(m, Message::Button { .. })));
+    }
+
+    /// Both hands: `per_hand` fingers each, left hand near x = 160, right near x = 240 (the
+    /// middle of the 400-wide pad is 200), moving `reach` points apart.
+    fn spread_script(per_hand: u32, reach: f64, time: f64) -> Vec<RearEvent> {
+        let xs: Vec<(u32, f64, f64)> = (0..per_hand).flat_map(|i| [(i, 160.0, -1.0), (10 + i, 240.0, 1.0)]).collect();
+        let y = |id: u32| 100.0 + 30.0 * (id % 10) as f64;
+        let land = xs.iter().map(|&(id, x, _)| touch(id, Phase::Began, x, y(id), time));
+        let moves = (1..=8).flat_map(|k| {
+            let xs = xs.clone();
+            xs.into_iter().map(move |(id, x, way)| {
+                touch(id, Phase::Moved, x + way * reach * k as f64 / 8.0, y(id), time + 0.016 * k as f64)
+            })
+        });
+        let lift = xs.iter().map(|&(id, x, way)| touch(id, Phase::Ended, x + way * reach, y(id), time + 0.3));
+        land.chain(moves).chain(lift).collect()
+    }
+
+    #[test]
+    fn both_hands_spreading_out_is_a_spread_not_a_swipe() {
+        for per_hand in [2, 3] {
+            let (_, out) = run_all(pad(), &spread_script(per_hand, 60.0, 1.0));
+            let want = Spread { per_hand: per_hand as u8, thumbs: Thumbs::default() };
+            assert_eq!(out, vec![RearOutput::Spread(want)], "{per_hand} per hand");
+        }
+    }
+
+    #[test]
+    fn a_spread_carries_the_thumbs_held_on_the_front() {
+        let both = Thumbs { left: true, right: true };
+        let script = [vec![RearEvent::Thumbs(both)], spread_script(2, 60.0, 1.0)].concat();
+        assert_eq!(run_all(pad(), &script).1, vec![RearOutput::Spread(Spread { per_hand: 2, thumbs: both })]);
+        // Thumbs lifted again before the next spread: none reported.
+        let script = [script, vec![RearEvent::Thumbs(Thumbs::default())], spread_script(2, 60.0, 3.0)].concat();
+        let out = run_all(pad(), &script).1;
+        assert_eq!(out[1], RearOutput::Spread(Spread { per_hand: 2, thumbs: Thumbs::default() }));
+    }
+
+    #[test]
+    fn four_fingers_one_way_or_a_short_spread_are_not_spreads() {
+        // 2 + 2 moving the same way: a plain four-finger swipe.
+        let same_way: Vec<RearEvent> = spread_script(2, 60.0, 1.0)
+            .into_iter()
+            .map(|e| match e {
+                RearEvent::Touch { id, phase, at, time } if id >= 10 => {
+                    // Mirror the right hand's motion so it also goes left.
+                    let x = 240.0 - (at.x - 240.0);
+                    RearEvent::Touch { id, phase, at: Point::new(x, at.y), time }
+                }
+                other => other,
+            })
+            .collect();
+        let (_, sent) = run(pad(), &same_way);
+        assert_eq!(sent, vec![Message::Swipe { fingers: 4, direction: Direction::Left }]);
+        // Hands moving apart, but not far enough: nothing.
+        assert!(run_all(pad(), &spread_script(2, 15.0, 1.0)).1.is_empty());
     }
 
     #[test]
