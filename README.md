@@ -5,7 +5,7 @@ Surface Duo, or iPad) types and points on your Mac, Windows or Linux computer ov
 local network. It's private: what you type goes only between your two devices, encrypted, and
 nothing is kept.
 
-Released under **myAI**.
+Released under **myAI**, open source under MIT or Apache-2.0 (see [License](#license)).
 
 ## Shape
 
@@ -66,3 +66,24 @@ To read the code's documentation in a browser:
 ```bash
 cargo doc --open -p myboard-core
 ```
+
+## Contributing
+
+Issues and pull requests are welcome. Run `cargo test` (and `cargo fmt` and `cargo clippy`)
+before sending a change, and update `docs/` in the same commit when behaviour or a file
+format changes. Privacy is part of the design: read `docs/PRIVACY.md` before touching
+anything that handles input or the network.
+
+## License
+
+Licensed under either of
+
+- Apache License, Version 2.0 ([LICENSE-APACHE](LICENSE-APACHE) or
+  <https://www.apache.org/licenses/LICENSE-2.0>)
+- MIT license ([LICENSE-MIT](LICENSE-MIT) or <https://opensource.org/licenses/MIT>)
+
+at your option.
+
+Unless you explicitly state otherwise, any contribution intentionally submitted for inclusion
+in the work by you, as defined in the Apache-2.0 license, shall be dual licensed as above,
+without any additional terms or conditions.

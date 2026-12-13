@@ -3,6 +3,8 @@ name = "myboard-core"
 version = "0.1.0"
 edition = "2024"
 description = "myBoard's pure core: board/theme files, layout, touch reducer, wire protocol, pairing."
+license = "MIT OR Apache-2.0"
+repository = "https://github.com/myAI-Tech/myBoard"
 publish = false
 
 [dependencies]
