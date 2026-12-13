@@ -9,23 +9,17 @@ Released under **myAI**, open source under MIT or Apache-2.0 (see [License](#lic
 
 ## Shape
 
+A full map of the project, file by file, is in **[INDEX.md](INDEX.md)**.
+
 ```
 style/          The shared look and layouts, as plain files (see docs/DSL.md)
-  themes/*.toml   colours, key shape, top bar, feel
-  boards/*.toml   one file per keyboard layout (halves, rows, key sizes, layers, trackpad)
-  boards/index.toml  which board each posture (slab, duo-open, ...) uses
-core/           myboard-core (Rust): everything that isn't drawing or OS input
-                  DSL parser, layout engine, touch/mode reducer, wire protocol,
-                  pairing, the encrypted channel, privacy rules. Pure and tested.
-shells/ios/     iPhone, iPad, Surface Duo: a thin SwiftUI app over the core (UniFFI)
-hosts/macos/    the computer side: a small tray app that pairs and types/clicks
-hosts/windows/    (CGEvent / SendInput / uinput), one per OS, all on the core
-hosts/linux/
-docs/           DSL.md (the board and theme files), HOW_IT_STAYS_PRIVATE.md (pairing,
-                encryption and the wire format in plain words), PRIVACY.md (the guarantees
-                and where each is enforced), BRIDGE.md (the USB dongle spec and Mac shipping),
-                DEVICE_NOTES.md (what the hardware taught us), REAR_TRACKPAD.md (the open
-                Duo's back screen as trackpad, thumbs on the keys); DESIGN.md to come
+core/           myboard-core (Rust): every rule. Layouts, touches, gestures, the wire
+                  format, pairing, encryption, privacy. Pure and tested.
+ffi/            myboard-ffi: the core as Swift sees it (UniFFI)
+shells/ios/     iPhone, iPad, Surface Duo: a thin SwiftUI app over the core
+hosts/macos/    the Mac side: types and points for the phone (CGEvent)
+hosts/windows/, hosts/linux/   next (SendInput / libei), on the same core
+docs/           how it works and why; start with HOW_IT_STAYS_PRIVATE.md
 prototype/swift/  the Duo Keys Swift prototype, kept as reference until replaced
 ```
 
@@ -59,11 +53,29 @@ and its tests:
 
 Protocol version 2 adds the handshake frames (Pair, Confirm, Noise, Sealed, Name).
 
-Next: the iOS shell and the macOS host on top of the core.
+**Milestone 3 (first pass): the iOS app and the Mac host.** The core gained `session` (a
+whole connection on each side, in order) and `face` (what each key cap shows).
+`shells/ios/` draws the board and sends what you type; `hosts/macos/` pairs and types it.
+Next: try it on devices, then port the prototype's settings, preview pop-ups and one-handed
+dock, and give the Mac host a menu-bar icon.
+
+## Try it
+
+On a Mac with Xcode, Homebrew and Rust (via rustup):
+
+```bash
+cargo run -p myboard-mac      # the Mac side: prints a pairing code
+./shells/ios/setup.sh         # builds the core for iOS and opens the app in Xcode
+```
+
+Then run the **myBoard** scheme on your iPhone, tap the status at the top left and type the
+code. Details: [shells/ios/README.md](shells/ios/README.md) and
+[hosts/macos/README.md](hosts/macos/README.md).
 
 ## Building and testing
 
-You need Rust (`brew install rust`, or rustup). From the repo root:
+You need Rust (`brew install rustup && rustup-init`; the iOS app needs rustup rather than
+Homebrew's plain `rust`). From the repo root:
 
 ```bash
 cargo test

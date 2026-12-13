@@ -1,0 +1,26 @@
+// MyBoardApp.swift: the app's entry point. One screen: the keyboard.
+//
+// How the app is put together (each file is short):
+//
+//   KeyboardScreen.swift  draws the board the core laid out, plus the top bar
+//   TouchSurface.swift    hands every finger on the screen to the core
+//   KeyboardModel.swift   holds the core's Keyboard, runs the frame tick, forwards events
+//   Connection.swift      finds your computer (Bonjour) and moves bytes over the socket
+//   PairSheet.swift       the "type the code from your computer" sheet
+//   Device.swift          small facts about this device: posture, density, own addresses
+//   Keychain.swift        keeps each computer's paired key, on this device only
+//
+// Every rule (layout, gestures, pairing, encryption) is in the Rust core; the Swift side only
+// draws, listens to fingers and moves bytes. The core's Swift API is generated into
+// Generated/myboard_ffi.swift by build-core.sh.
+
+import SwiftUI
+
+@main
+struct MyBoardApp: App {
+    var body: some Scene {
+        WindowGroup {
+            KeyboardScreen()
+        }
+    }
+}

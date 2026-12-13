@@ -1,0 +1,67 @@
+# myBoard for iPhone and iPad
+
+A thin SwiftUI app over the Rust core. The core lays out the keys, reads every touch, pairs
+and encrypts; this app draws, listens to fingers and moves bytes over the network.
+
+## Run it
+
+You need a Mac with Xcode, [Homebrew](https://brew.sh), and Rust installed with **rustup**
+(Homebrew's plain `rust` formula can't build for iOS).
+
+```bash
+brew install rustup xcodegen
+rustup-init -y            # then open a new Terminal window
+./shells/ios/setup.sh     # from the repo root
+```
+
+`setup.sh` adds the iOS targets to Rust, builds the core, generates `myBoard.xcodeproj` from
+`project.yml` and opens it. Then in Xcode:
+
+1. Pick the **myBoard** scheme and your iPhone (or an iOS Simulator) at the top.
+2. Select the **myBoard** target > **Signing & Capabilities** > choose your **Team**. (This
+   stays on your Mac: the project file isn't committed, and `project.yml` keeps
+   `DEVELOPMENT_TEAM` empty on purpose.)
+3. Press **Run** (⌘R).
+
+On the Mac, start the other side with `cargo run -p myboard-mac` (see
+[hosts/macos/README.md](../../hosts/macos/README.md)). It prints a 6-digit code; tap the
+status at the top left of the phone, pick the Mac and type the code. After that the phone
+reconnects by itself.
+
+The Simulator can't reach a Mac's Bonjour reliably and has no multi-finger touch, so use a
+real phone for typing and pointing.
+
+### When you change things
+
+- **Swift files** (`App/`): just build in Xcode.
+- **Rust** (`core/`, `ffi/`): just build in Xcode. A build step runs `build-core.sh` first,
+  which rebuilds the core and regenerates its Swift API.
+- **`project.yml`** (or after adding a Swift file): run `xcodegen generate` in `shells/ios`.
+
+## What's in here
+
+| file | what it does |
+|------|--------------|
+| `project.yml` | the Xcode project, as text (XcodeGen). Info.plist keys live here too |
+| `setup.sh` | one-step setup: tools, core, project, open Xcode |
+| `build-core.sh` | builds the Rust core for iOS and writes its Swift API into `Generated/` |
+| `App/MyBoardApp.swift` | the entry point, and a map of the other files |
+| `App/KeyboardScreen.swift` | draws the board, the top bar and the pairing sheet button |
+| `App/TouchSurface.swift` | a multi-touch view that hands every finger to the core |
+| `App/KeyboardModel.swift` | holds the core's `Keyboard`; touch -> core -> events -> connection |
+| `App/Connection.swift` | Bonjour and the socket; hands bytes to the core's `Link` |
+| `App/PairSheet.swift` | type the code from your computer |
+| `App/Device.swift` | posture (which board), screen density, this phone's addresses |
+| `App/Keychain.swift` | keeps each computer's paired key, on this device only |
+| `Generated/` | written by `build-core.sh`; never committed |
+
+The Swift API (`Keyboard`, `Link`, `Event`, ...) is documented in `ffi/src/` in the repo root.
+
+## Not done yet
+
+- **The rear trackpad.** On an open Duo, the top bar's *Back trackpad* button switches to the
+  `duo-thumbs` board, and the core is ready (`Keyboard.setRearScreen` / `rearTouch`). Reading
+  touches from the back screen waits on the first device test
+  ([docs/REAR_TRACKPAD.md](../../docs/REAR_TRACKPAD.md), item 1).
+- Settings (pointer speed, acceleration), the key pop-up preview, the one-handed dock, the
+  orientation lock and an app icon: all in the prototype (`prototype/swift/`), to port next.

@@ -2,3 +2,8 @@ target/
 .DS_Store
 *.xcodeproj/xcuserdata/
 build/
+# The iOS app's generated files: the Xcode project (from project.yml) and the Rust core's
+# Swift bindings and libraries (from build-core.sh).
+shells/ios/*.xcodeproj/
+shells/ios/Generated/
+shells/ios/App/Info.plist

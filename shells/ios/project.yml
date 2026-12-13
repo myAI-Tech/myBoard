@@ -1,0 +1,72 @@
+# The myBoard iOS app, as an XcodeGen spec. Xcode projects are generated from this file and
+# never committed:   cd shells/ios && xcodegen generate && open myBoard.xcodeproj
+# (./setup.sh does all of it.) See README.md in this folder.
+name: myBoard
+options:
+  bundleIdPrefix: org.myai.myboard
+  deploymentTarget:
+    iOS: "27.1"
+  createIntermediateGroups: true
+settings:
+  base:
+    SWIFT_VERSION: "5.0"
+    CODE_SIGN_STYLE: Automatic
+    # Set your own team in Xcode (Signing & Capabilities). Never commit a Team ID here.
+    DEVELOPMENT_TEAM: ""
+    # The build script writes Generated/, outside Xcode's script sandbox.
+    ENABLE_USER_SCRIPT_SANDBOXING: NO
+targets:
+  myBoard:
+    type: application
+    platform: iOS
+    sources:
+      - path: App
+      # Written by build-core.sh (the Swift side of the Rust core); not in git.
+      - path: Generated/myboard_ffi.swift
+        optional: true
+        group: Generated
+    preBuildScripts:
+      - name: Build the Rust core
+        script: '"$SRCROOT/build-core.sh"'
+        basedOnDependencyAnalysis: false
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: org.myai.myboard
+        PRODUCT_NAME: myBoard
+        TARGETED_DEVICE_FAMILY: "1,2"
+        MARKETING_VERSION: "0.1"
+        CURRENT_PROJECT_VERSION: "1"
+        # The Rust core: its C header and module map, and the library for this platform.
+        SWIFT_INCLUDE_PATHS: $(SRCROOT)/Generated/include
+        LIBRARY_SEARCH_PATHS: $(SRCROOT)/Generated/lib/$(PLATFORM_NAME)
+        OTHER_LDFLAGS: -lmyboard_ffi
+    info:
+      path: App/Info.plist
+      properties:
+        CFBundleDisplayName: myBoard
+        UILaunchScreen: {}
+        UIStatusBarHidden: true
+        UIRequiresFullScreen: true
+        # Local network: the prompt the first time the phone looks for your computer, and the
+        # Bonjour service it looks for. Without the service listed, browsing finds nothing.
+        NSLocalNetworkUsageDescription: myBoard finds your computer on your local network and sends it your typing and pointer moves directly, encrypted. Nothing leaves your network.
+        NSBonjourServices:
+          - _myboard._tcp
+        UIApplicationSceneManifest:
+          UIApplicationSupportsMultipleScenes: false
+        UISupportedInterfaceOrientations:
+          - UIInterfaceOrientationPortrait
+          - UIInterfaceOrientationLandscapeLeft
+          - UIInterfaceOrientationLandscapeRight
+        UISupportedInterfaceOrientations~ipad:
+          - UIInterfaceOrientationPortrait
+          - UIInterfaceOrientationPortraitUpsideDown
+          - UIInterfaceOrientationLandscapeLeft
+          - UIInterfaceOrientationLandscapeRight
+schemes:
+  myBoard:
+    build:
+      targets:
+        myBoard: all
+    run:
+      config: Debug
