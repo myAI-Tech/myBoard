@@ -1,0 +1,29 @@
+[package]
+name = "myboard-ffi"
+version = "0.1.0"
+edition = "2024"
+description = "The bridge between myboard-core and the phone apps (Swift today, Kotlin later), made with UniFFI."
+license = "MIT OR Apache-2.0"
+repository = "https://github.com/myAI-Tech/myBoard"
+publish = false
+
+[lib]
+# staticlib: linked into the iOS app. lib: lets uniffi-bindgen read the exported API.
+crate-type = ["staticlib", "lib"]
+name = "myboard_ffi"
+
+# `cargo run -p myboard-ffi --bin uniffi-bindgen -- generate ...` writes the Swift side.
+[[bin]]
+name = "uniffi-bindgen"
+path = "uniffi-bindgen.rs"
+required-features = ["cli"]
+
+[features]
+# Only the bindings generator needs UniFFI's command line; the app itself doesn't.
+cli = ["uniffi/cli"]
+
+[dependencies]
+myboard-core = { path = "../core" }
+uniffi = "0.33"         # generates the Swift side of this API
+getrandom = "0.4"       # the OS's secure random numbers, for pairing
+thiserror = "2"         # tidy error types

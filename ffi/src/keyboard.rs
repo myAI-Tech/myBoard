@@ -1,0 +1,515 @@
+//! `Keyboard`: the board on screen, as Swift sees it.
+//!
+//! The app tells it the screen (size, hinge, camera cutouts) and every touch; it answers with
+//! the events to send and whether the picture changed. The app draws `picture()` and nothing
+//! else: key positions, legends and colours all come from the board and theme files through
+//! the core.
+//!
+//! Behind it: `layout::layout` places the keys, `input::reduce` handles front touches,
+//! `rearpad::reduce` handles the open Duo's back screen, and `gestures` turns two-handed
+//! spreads into layer switches or hotkeys.
+
+use crate::{Event, Frame};
+use myboard_core::dsl::{Board, Library, Posture as CorePosture, ReserveArea};
+use myboard_core::face;
+use myboard_core::geometry::{Point, Rect, Size};
+use myboard_core::gestures::{self, Gestures};
+use myboard_core::input::{self, InputState, Mode, Output, Phase, Tuning};
+use myboard_core::keys::{KeyId, Modifiers};
+use myboard_core::layout::{self, Layout};
+use myboard_core::rearpad::{self, RearConfig, RearEvent, RearOutput, RearState, Thumbs};
+use myboard_core::theme::{Color, Theme};
+use std::collections::BTreeSet;
+use std::sync::{Arc, Mutex};
+
+/// How the device is held; picks the board (see `style/boards/index.toml`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Enum)]
+pub enum Posture {
+    Slab,
+    OneHanded,
+    DuoOpen,
+    DuoClosed,
+    DuoThumbs,
+    Pad,
+}
+
+impl From<Posture> for CorePosture {
+    fn from(p: Posture) -> CorePosture {
+        match p {
+            Posture::Slab => CorePosture::Slab,
+            Posture::OneHanded => CorePosture::OneHanded,
+            Posture::DuoOpen => CorePosture::DuoOpen,
+            Posture::DuoClosed => CorePosture::DuoClosed,
+            Posture::DuoThumbs => CorePosture::DuoThumbs,
+            Posture::Pad => CorePosture::Pad,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Enum)]
+pub enum TouchPhase {
+    Began,
+    Moved,
+    Ended,
+    Cancelled,
+}
+
+impl From<TouchPhase> for Phase {
+    fn from(p: TouchPhase) -> Phase {
+        match p {
+            TouchPhase::Began => Phase::Began,
+            TouchPhase::Moved => Phase::Moved,
+            TouchPhase::Ended => Phase::Ended,
+            TouchPhase::Cancelled => Phase::Cancelled,
+        }
+    }
+}
+
+/// The screen the board goes on, in points.
+#[derive(Debug, Clone, PartialEq, uniffi::Record)]
+pub struct ScreenInfo {
+    pub width: f64,
+    pub height: f64,
+    pub points_per_mm: f64,
+    /// The open Duo's hinge (iOS reports it as a `.division` region).
+    pub hinge: Option<Frame>,
+    /// Camera cutouts (`.occlusion` regions): keys stay clear of these, and only these.
+    pub cutouts: Vec<Frame>,
+}
+
+/// A colour, each channel 0 to 1.
+#[derive(Debug, Clone, Copy, PartialEq, uniffi::Record)]
+pub struct Rgba {
+    pub red: f64,
+    pub green: f64,
+    pub blue: f64,
+    pub alpha: f64,
+}
+
+impl From<Color> for Rgba {
+    fn from(c: Color) -> Rgba {
+        let f = |v: u8| f64::from(v) / 255.0;
+        Rgba { red: f(c.r), green: f(c.g), blue: f(c.b), alpha: f(c.a) }
+    }
+}
+
+/// The theme, ready to draw with (`style/themes/default.toml`). Sizes are fractions of the
+/// key pitch, as in the theme file.
+#[derive(Debug, Clone, PartialEq, uniffi::Record)]
+pub struct Look {
+    pub background: Rgba,
+    pub base: Rgba,
+    pub cap: Rgba,
+    pub cap_pressed: Rgba,
+    pub legend: Rgba,
+    pub bar: Rgba,
+    pub accent: Rgba,
+    pub ok: Rgba,
+    pub waiting: Rgba,
+    pub paused: Rgba,
+    pub corner: f64,
+    pub legend_size: f64,
+    pub label_size: f64,
+    pub preview_size: f64,
+    pub dimmed_layer: f64,
+}
+
+/// One key cap to draw.
+#[derive(Debug, Clone, PartialEq, uniffi::Record)]
+pub struct Cap {
+    /// The cap itself (the touch cell minus the gap).
+    pub frame: Frame,
+    pub legend: String,
+    /// A word ("return") rather than one character: draw it at the smaller label size.
+    pub is_word: bool,
+    pub pressed: bool,
+    /// Shift, Sym and Num carry a small lamp: lit when caps lock or the layer is on.
+    pub lamp: Option<bool>,
+}
+
+/// Everything to draw.
+#[derive(Debug, Clone, PartialEq, uniffi::Record)]
+pub struct Picture {
+    pub caps: Vec<Cap>,
+    /// One key unit, points: theme sizes are fractions of this.
+    pub pitch: f64,
+    /// The box round every key (draw the board base under it).
+    pub board: Frame,
+    /// The strip kept for the top bar.
+    pub bar: Frame,
+    pub trackpad: Vec<Frame>,
+    pub hinge: Option<Frame>,
+    /// The surface is a trackpad right now: dim the keys.
+    pub trackpad_mode: bool,
+}
+
+/// What to do after a touch or tick.
+#[derive(Debug, Clone, PartialEq, Default, uniffi::Record)]
+pub struct Reaction {
+    /// Send these, in order, through `Link.send`.
+    pub send: Vec<Event>,
+    /// Play a light haptic tick.
+    pub haptic: bool,
+    /// The picture changed: call `picture()` and redraw.
+    pub redraw: bool,
+}
+
+/// The few things the picture depends on. Comparing them before and after a touch says
+/// whether to redraw: a finger moving the pointer changes nothing here, so it redraws nothing
+/// (redrawing on every move made the pointer lag in the prototype).
+#[derive(Debug, Clone, PartialEq)]
+struct Shown {
+    mode: Mode,
+    pressed: BTreeSet<KeyId>,
+    mods: Modifiers,
+    caps_lock: bool,
+    sym: bool,
+    num: bool,
+}
+
+impl Shown {
+    fn of(s: &InputState) -> Shown {
+        Shown {
+            mode: s.mode(),
+            pressed: s.pressed(),
+            mods: s.modifiers(),
+            caps_lock: s.caps_lock,
+            sym: s.sym,
+            num: s.num,
+        }
+    }
+}
+
+/// Everything the keyboard remembers between calls.
+struct State {
+    library: Library,
+    theme: Theme,
+    gestures: Gestures,
+    posture: Posture,
+    screen: Option<ScreenInfo>,
+    layout: Option<Layout>,
+    input: InputState,
+    /// The open Duo's back screen, once the app has one to offer.
+    rear: Option<RearState>,
+    thumbs: Thumbs,
+}
+
+impl State {
+    fn board(&self) -> &Board {
+        self.library
+            .for_posture(self.posture.into())
+            .or_else(|| self.library.boards().next())
+            .expect("the built-in library has boards")
+    }
+
+    /// Lays the board out again (new screen or posture).
+    fn relayout(&mut self) {
+        self.layout = self.screen.as_ref().map(|s| {
+            let screen = layout::Screen {
+                size: Size::new(s.width, s.height),
+                points_per_mm: s.points_per_mm,
+                hinge: s.hinge.map(Rect::from),
+            };
+            let cutouts: Vec<Rect> = s.cutouts.iter().copied().map(Rect::from).collect();
+            layout::layout(self.board(), &screen, &cutouts)
+        });
+    }
+
+    /// Runs the front reducer on one event and collects what it says.
+    fn front(&mut self, event: input::Event) -> Reaction {
+        let before = Shown::of(&self.input);
+        let (next, outputs) = input::reduce(&self.input, &event, &self.board().layers);
+        self.input = next;
+        let mut reaction = outputs.into_iter().fold(Reaction::default(), |mut r, o| {
+            match o {
+                Output::Send(m) => r.send.extend(Event::from_message(&m)),
+                Output::Haptic => r.haptic = true,
+            }
+            r
+        });
+        reaction.redraw = Shown::of(&self.input) != before;
+        // Thumbs resting off the keys pick the spread slot on the back: tell the rear trackpad.
+        let middle = self.middle_x();
+        let thumbs = self.input.thumbs_off_keys(middle);
+        if thumbs != self.thumbs {
+            self.thumbs = thumbs;
+            let more = self.back(RearEvent::Thumbs(thumbs));
+            reaction.send.extend(more.send);
+        }
+        reaction
+    }
+
+    /// Runs the rear reducer on one event. A spread becomes a layer switch or a hotkey.
+    fn back(&mut self, event: RearEvent) -> Reaction {
+        let Some(rear) = &self.rear else { return Reaction::default() };
+        let (next, outputs) = rearpad::reduce(rear, &event);
+        self.rear = Some(next);
+        outputs.into_iter().fold(Reaction::default(), |mut r, o| {
+            match o {
+                RearOutput::Send(m) => r.send.extend(Event::from_message(&m)),
+                RearOutput::Spread(spread) => {
+                    if let Some(action) = self.gestures.action(spread) {
+                        let (layer_event, hotkey) = gestures::perform(action);
+                        if let Some(e) = layer_event {
+                            let front = self.front(e);
+                            r.redraw |= front.redraw;
+                            r.send.extend(front.send);
+                        }
+                        r.send.extend(hotkey.iter().filter_map(Event::from_message));
+                        r.haptic = true;
+                    }
+                }
+            }
+            r
+        })
+    }
+
+    fn middle_x(&self) -> f64 {
+        let hinge = self.layout.as_ref().and_then(|l| l.hinge);
+        hinge.map(|h| h.mid_x()).or_else(|| self.screen.as_ref().map(|s| s.width / 2.0)).unwrap_or(0.0)
+    }
+
+    fn picture(&self) -> Picture {
+        let empty = Frame { x: 0.0, y: 0.0, width: 0.0, height: 0.0 };
+        let Some(l) = &self.layout else {
+            return Picture {
+                caps: vec![],
+                pitch: 0.0,
+                board: empty,
+                bar: empty,
+                trackpad: vec![],
+                hinge: None,
+                trackpad_mode: false,
+            };
+        };
+        let board = self.board();
+        let shifted = self.input.modifiers().contains(Modifiers::SHIFT);
+        let pressed = self.input.pressed();
+        let caps = l
+            .keys
+            .iter()
+            .map(|k| {
+                let legend = face::legend(k.key, self.input.layer(), shifted, &board.layers);
+                let lamp = match k.key {
+                    KeyId::Shift => Some(self.input.caps_lock),
+                    KeyId::Sym => Some(self.input.sym),
+                    KeyId::Num => Some(self.input.num),
+                    _ => None,
+                };
+                Cap {
+                    frame: k.cap(self.theme.keys.gap * l.pitch).into(),
+                    is_word: legend.chars().count() > 1,
+                    legend,
+                    pressed: pressed.contains(&k.key),
+                    lamp,
+                }
+            })
+            .collect();
+        Picture {
+            caps,
+            pitch: l.pitch,
+            board: l.board.into(),
+            bar: self.bar_frame(board),
+            trackpad: l.trackpad.iter().copied().map(Frame::from).collect(),
+            hinge: l.hinge.map(Frame::from),
+            trackpad_mode: self.input.mode() == Mode::Trackpad,
+        }
+    }
+
+    /// The top bar: the board's `bar` strip along the top edge.
+    fn bar_frame(&self, board: &Board) -> Frame {
+        let width = self.screen.as_ref().map_or(0.0, |s| s.width);
+        let height = board
+            .reserves
+            .iter()
+            .find_map(|r| match r.area {
+                ReserveArea::Edge { size, .. } if r.name == "bar" => Some(size),
+                _ => None,
+            })
+            .unwrap_or(self.theme.bar.height_pt);
+        Frame { x: 0.0, y: 0.0, width, height }
+    }
+}
+
+/// The board on screen. One per keyboard screen.
+#[derive(uniffi::Object)]
+pub struct Keyboard {
+    state: Mutex<State>,
+}
+
+#[uniffi::export]
+impl Keyboard {
+    /// A keyboard with the built-in boards, theme and gestures.
+    #[uniffi::constructor]
+    pub fn new(posture: Posture) -> Arc<Keyboard> {
+        let theme = Theme::parse(myboard_core::builtin::THEME).expect("the built-in theme is valid");
+        let tuning = Tuning::from_feel(&theme.feel);
+        let state = State {
+            library: Library::builtin(),
+            gestures: Gestures::builtin(),
+            theme,
+            posture,
+            screen: None,
+            layout: None,
+            input: InputState::new(tuning),
+            rear: None,
+            thumbs: Thumbs::default(),
+        };
+        Arc::new(Keyboard { state: Mutex::new(state) })
+    }
+
+    /// The colours and sizes to draw with.
+    pub fn look(&self) -> Look {
+        let s = self.state.lock().unwrap();
+        let c = |token: &str| s.theme.color(token).map(Rgba::from).expect("required colours are checked on load");
+        let k = &s.theme.keys;
+        Look {
+            background: c("background"),
+            base: c("base"),
+            cap: c("cap"),
+            cap_pressed: c("cap_pressed"),
+            legend: c("legend"),
+            bar: c("bar"),
+            accent: c("accent"),
+            ok: c("ok"),
+            waiting: c("waiting"),
+            paused: c("paused"),
+            corner: k.corner,
+            legend_size: k.legend_size,
+            label_size: k.label_size,
+            preview_size: k.preview_size,
+            dimmed_layer: k.dimmed_layer,
+        }
+    }
+
+    /// The screen changed (size, rotation, hinge): lay the board out again.
+    pub fn set_screen(&self, screen: ScreenInfo) {
+        let mut s = self.state.lock().unwrap();
+        s.screen = Some(screen);
+        s.relayout();
+    }
+
+    /// The device is held differently: switch boards.
+    pub fn set_posture(&self, posture: Posture) {
+        let mut s = self.state.lock().unwrap();
+        s.posture = posture;
+        s.relayout();
+    }
+
+    pub fn posture(&self) -> Posture {
+        self.state.lock().unwrap().posture
+    }
+
+    /// Everything to draw, as it is now.
+    pub fn picture(&self) -> Picture {
+        self.state.lock().unwrap().picture()
+    }
+
+    /// A touch on the front screen, in points; `time` in seconds (the touch's timestamp).
+    pub fn touch(&self, id: u32, phase: TouchPhase, x: f64, y: f64, time: f64) -> Reaction {
+        let mut s = self.state.lock().unwrap();
+        let at = Point::new(x, y);
+        let Some(zone) = s.layout.as_ref().map(|l| l.zone_at(at)) else { return Reaction::default() };
+        s.front(input::Event::Touch { id, phase: phase.into(), at, time, zone })
+    }
+
+    /// Once a frame: key repeat, the trackpad's idle revert, resting fingers on the back.
+    pub fn tick(&self, time: f64) -> Reaction {
+        let mut s = self.state.lock().unwrap();
+        let front = s.front(input::Event::Tick(time));
+        let back = s.back(RearEvent::Tick(time));
+        Reaction {
+            send: [front.send, back.send].concat(),
+            haptic: front.haptic || back.haptic,
+            redraw: front.redraw || back.redraw,
+        }
+    }
+
+    /// The Keyboard / Trackpad buttons.
+    pub fn choose_trackpad(&self, on: bool) -> Reaction {
+        let mode = if on { Mode::Trackpad } else { Mode::Keyboard };
+        self.state.lock().unwrap().front(input::Event::ChooseMode(mode))
+    }
+
+    /// The open Duo's back screen is available as a trackpad (size in its own points).
+    pub fn set_rear_screen(&self, width: f64, height: f64, points_per_mm: f64) {
+        let mut s = self.state.lock().unwrap();
+        // Keep a 4 mm grip margin round the edge, where fingers hold the device.
+        let grip = 4.0 * points_per_mm;
+        let config = RearConfig::for_screen(Size::new(width, height), grip, s.input.tuning);
+        s.rear = Some(RearState::new(config));
+    }
+
+    /// A touch on the back screen, in its own points.
+    pub fn rear_touch(&self, id: u32, phase: TouchPhase, x: f64, y: f64, time: f64) -> Reaction {
+        let event = RearEvent::Touch { id, phase: phase.into(), at: Point::new(x, y), time };
+        self.state.lock().unwrap().back(event)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn phone() -> Arc<Keyboard> {
+        let k = Keyboard::new(Posture::Slab);
+        k.set_screen(ScreenInfo { width: 852.0, height: 393.0, points_per_mm: 6.0, hinge: None, cutouts: vec![] });
+        k
+    }
+
+    fn centre(f: &Frame) -> (f64, f64) {
+        (f.x + f.width / 2.0, f.y + f.height / 2.0)
+    }
+
+    #[test]
+    fn tapping_a_key_sends_down_then_up_and_redraws_it_pressed() {
+        let k = phone();
+        let pic = k.picture();
+        let q = pic.caps.iter().find(|c| c.legend == "q").expect("the slab board has q");
+        let (x, y) = centre(&q.frame);
+        let down = k.touch(1, TouchPhase::Began, x, y, 0.0);
+        assert_eq!(down.send, vec![Event::Key { usage: 0x14, mods: 0, down: true }]);
+        assert!(down.redraw && down.haptic);
+        assert!(k.picture().caps.iter().any(|c| c.legend == "q" && c.pressed));
+        let up = k.touch(1, TouchPhase::Ended, x, y, 0.05);
+        assert_eq!(up.send, vec![Event::Key { usage: 0x14, mods: 0, down: false }]);
+    }
+
+    #[test]
+    fn the_picture_has_a_bar_on_top_and_keys_below_it() {
+        let pic = phone().picture();
+        assert_eq!(pic.bar.height, 54.0);
+        assert!(!pic.caps.is_empty() && pic.caps.iter().all(|c| c.frame.y >= pic.bar.height));
+        assert!(pic.caps.iter().any(|c| c.lamp.is_some()), "shift has a lamp");
+    }
+
+    #[test]
+    fn a_spread_on_the_back_switches_layer() {
+        let k = Keyboard::new(Posture::DuoThumbs);
+        k.set_screen(ScreenInfo { width: 860.0, height: 420.0, points_per_mm: 6.0, hinge: None, cutouts: vec![] });
+        k.set_rear_screen(400.0, 300.0, 6.0);
+        // Two fingers each hand near the middle, moving out to the edges.
+        let starts = [(1, 160.0), (2, 170.0), (3, 230.0), (4, 240.0)];
+        for (id, x) in starts {
+            k.rear_touch(id, TouchPhase::Began, x, 150.0, 0.0);
+        }
+        let moved: Vec<Reaction> = (1..=6)
+            .flat_map(|step| {
+                let dx = 8.0 * f64::from(step);
+                starts.map(|(id, x)| {
+                    let to = if x < 200.0 { x - dx } else { x + dx };
+                    k.rear_touch(id, TouchPhase::Moved, to, 150.0, 0.02 * f64::from(step))
+                })
+            })
+            .collect();
+        assert!(moved.iter().any(|r| r.redraw), "the layer changed, so the keys redraw");
+        assert!(k.picture().caps.iter().any(|c| c.legend == "abc"), "a layer is showing");
+    }
+
+    #[test]
+    fn the_look_comes_from_the_theme() {
+        let look = phone().look();
+        assert_eq!(look.background, Rgba { red: 0.0, green: 0.0, blue: 0.0, alpha: 1.0 });
+        assert!(look.legend_size > look.label_size);
+    }
+}
