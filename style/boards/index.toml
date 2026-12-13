@@ -1,0 +1,6 @@
+# Which board each posture uses.
+slab       = "split"
+one-handed = "split"
+duo-open   = "split"
+duo-closed = "closed"
+pad        = "split"

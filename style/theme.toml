@@ -1,0 +1,36 @@
+# myBoard theme: the shared look every app draws from (see docs/STYLE_DSL.md).
+# The black MacBook keyboard: near-black caps on a darker base, light-grey legends.
+
+[colors]
+background   = "#000000"
+base         = "#09090a"   # the board under the keys
+cap          = "#1c1c1f"   # a key
+cap_pressed  = "#404045"
+legend       = "#dbdbe0"
+bar          = "#0f0f0f"   # the top bar
+accent       = "#0a84ff"   # "pair" call to action
+ok           = "#30d158"   # connected
+waiting      = "#ff9f0a"   # not connected
+paused       = "#ffd60a"
+dimmed_layer = 0.3         # opacity of whichever layer (keys or trackpad) isn't in use
+
+[keys]
+gap          = 0.10        # space between caps, as a fraction of the pitch
+corner       = 0.12        # cap corner radius, fraction of the pitch
+max_pitch_mm = 19.0        # never bigger than a laptop key
+min_pitch_mm = 11.0        # the resize grabber stops here (where the screen allows)
+legend_size  = 0.34        # single characters, fraction of the pitch
+label_size   = 0.20        # words like "return", fraction of the pitch
+preview_size = 0.50        # the pop-up above a pressed key
+
+[bar]
+height_pt    = 54
+button_pt    = 40
+padding_pt   = 12
+spacing_pt   = 8
+
+[feel]
+drag_threshold_pt = 6      # travel that turns a touch off the keys into the trackpad
+idle_revert_s     = 0.8    # auto-trackpad goes back to keys after this
+pointer_speed     = 1.6
+acceleration      = 1.0
