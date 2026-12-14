@@ -1,11 +1,12 @@
 # myBoard's default theme: the shared look every app draws from (see docs/DSL.md).
-# The black MacBook keyboard: near-black caps on a darker base, light-grey legends.
+# All glass: one dark sheet with the keys set into it, each in its own shallow well (no metal
+# plate between the keys). Near-black caps, light-grey legends.
 name = "default"
 
 # Colour tokens: "#rrggbb" or "#rrggbbaa". Apps ask for a token, never a raw colour.
 [colors]
-background   = "#000000"
-base         = "#09090a"   # the board under the keys
+background   = "#060709"   # the glass
+base         = "#000000"   # the well each key sits in
 cap          = "#1c1c1f"   # a key
 cap_pressed  = "#404045"
 legend       = "#dbdbe0"

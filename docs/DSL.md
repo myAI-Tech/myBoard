@@ -186,8 +186,8 @@ pad        = "split"              # an iPad
 name = "default"
 
 [colors]                 # tokens, "#rrggbb" or "#rrggbbaa"
-background   = "#000000"
-base         = "#09090a" # the board under the keys
+background   = "#060709" # the glass
+base         = "#000000" # the well each key sits in
 cap          = "#1c1c1f"
 cap_pressed  = "#404045"
 legend       = "#dbdbe0"

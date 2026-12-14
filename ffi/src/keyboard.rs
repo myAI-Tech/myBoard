@@ -10,6 +10,7 @@
 //! spreads into layer switches or hotkeys.
 
 use crate::{Event, Frame};
+use myboard_core::arrange::{self, Arrangement as Arranged};
 use myboard_core::dsl::{Board, Library, Posture as CorePosture, ReserveArea};
 use myboard_core::face;
 use myboard_core::geometry::{Point, Rect, Size};
@@ -19,11 +20,11 @@ use myboard_core::keys::{KeyId, Modifiers};
 use myboard_core::layout::{self, Layout};
 use myboard_core::rearpad::{self, RearConfig, RearEvent, RearOutput, RearState, Thumbs};
 use myboard_core::theme::{Color, Theme};
-use std::collections::BTreeSet;
+use std::collections::{BTreeSet, HashMap};
 use std::sync::{Arc, Mutex};
 
 /// How the device is held; picks the board (see `style/boards/index.toml`).
-#[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Enum)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, uniffi::Enum)]
 pub enum Posture {
     Slab,
     OneHanded,
@@ -77,6 +78,27 @@ pub struct ScreenInfo {
     pub cutouts: Vec<Frame>,
 }
 
+/// How the person arranged the board for one posture (moved, resized, split or joined,
+/// trackpad areas on or off). The app saves it and hands it back on the next launch.
+#[derive(Debug, Clone, Copy, PartialEq, uniffi::Record)]
+pub struct Arrangement {
+    /// Size, 0.5 to 1 (1 is the board file's size).
+    pub scale: f64,
+    /// Moved this far, points.
+    pub dx: f64,
+    pub dy: f64,
+    /// Key widths between the halves: `None` as the board file has it, 0 joined.
+    pub gap: Option<f64>,
+    /// Trackpad areas in the free glass round the keys: `None` as the board file has it.
+    pub trackpad: Option<bool>,
+}
+
+impl From<Arrangement> for Arranged {
+    fn from(a: Arrangement) -> Arranged {
+        Arranged { scale: a.scale, dx: a.dx, dy: a.dy, gap: a.gap, trackpad: a.trackpad }
+    }
+}
+
 /// A colour, each channel 0 to 1.
 #[derive(Debug, Clone, Copy, PartialEq, uniffi::Record)]
 pub struct Rgba {
@@ -107,6 +129,8 @@ pub struct Look {
     pub ok: Rgba,
     pub waiting: Rgba,
     pub paused: Rgba,
+    /// Space between caps.
+    pub gap: f64,
     pub corner: f64,
     pub legend_size: f64,
     pub label_size: f64,
@@ -139,6 +163,8 @@ pub struct Picture {
     pub bar: Frame,
     pub trackpad: Vec<Frame>,
     pub hinge: Option<Frame>,
+    /// Key widths between the halves; `None` for a board in one block (nothing to split).
+    pub gap: Option<f64>,
     /// The surface is a trackpad right now: dim the keys.
     pub trackpad_mode: bool,
 }
@@ -200,6 +226,8 @@ struct State {
     /// The open Duo's back screen, once the app has one to offer.
     rear: Option<RearState>,
     thumbs: Thumbs,
+    /// The person's arrangement for each posture; missing means as the board file has it.
+    arranged: HashMap<Posture, Arrangement>,
 }
 
 impl State {
@@ -219,7 +247,16 @@ impl State {
                 hinge: s.hinge.map(Rect::from),
             };
             let cutouts: Vec<Rect> = s.cutouts.iter().copied().map(Rect::from).collect();
-            layout::layout(self.board(), &screen, &cutouts)
+            let laid = layout::layout(self.board(), &screen, &cutouts);
+            match self.arranged.get(&self.posture) {
+                // Arranged within the screen below the top bar.
+                Some(a) => {
+                    let bar = self.bar_frame(self.board()).height;
+                    let area = Rect::new(0.0, bar, s.width, s.height - bar);
+                    arrange::arrange(&laid, area, !self.board().trackpad.place.is_empty(), &(*a).into())
+                }
+                None => laid,
+            }
         });
     }
 
@@ -287,6 +324,7 @@ impl State {
                 bar: empty,
                 trackpad: vec![],
                 hinge: None,
+                gap: None,
                 trackpad_mode: false,
             };
         };
@@ -320,6 +358,7 @@ impl State {
             bar: self.bar_frame(board),
             trackpad: l.trackpad.iter().copied().map(Frame::from).collect(),
             hinge: l.hinge.map(Frame::from),
+            gap: arrange::halves_gap(l),
             trackpad_mode: self.input.mode() == Mode::Trackpad,
         }
     }
@@ -362,6 +401,7 @@ impl Keyboard {
             input: InputState::new(tuning),
             rear: None,
             thumbs: Thumbs::default(),
+            arranged: HashMap::new(),
         };
         Arc::new(Keyboard { state: Mutex::new(state) })
     }
@@ -382,6 +422,7 @@ impl Keyboard {
             ok: c("ok"),
             waiting: c("waiting"),
             paused: c("paused"),
+            gap: k.gap,
             corner: k.corner,
             legend_size: k.legend_size,
             label_size: k.label_size,
@@ -401,6 +442,17 @@ impl Keyboard {
     pub fn set_posture(&self, posture: Posture) {
         let mut s = self.state.lock().unwrap();
         s.posture = posture;
+        s.relayout();
+    }
+
+    /// The person moved, resized, split or joined the board for `posture`. `None` puts it back
+    /// as the board file has it.
+    pub fn set_arrangement(&self, posture: Posture, arrangement: Option<Arrangement>) {
+        let mut s = self.state.lock().unwrap();
+        match arrangement {
+            Some(a) => s.arranged.insert(posture, a),
+            None => s.arranged.remove(&posture),
+        };
         s.relayout();
     }
 
@@ -549,9 +601,24 @@ mod tests {
     }
 
     #[test]
+    fn an_arrangement_moves_the_keys_and_none_puts_them_back() {
+        let k = phone();
+        let before = k.picture();
+        assert!(before.gap.unwrap() > 0.5, "the sideways board is split");
+        let joined = Arrangement { scale: 0.8, dx: 0.0, dy: 0.0, gap: Some(0.0), trackpad: Some(true) };
+        k.set_arrangement(Posture::Slab, Some(joined));
+        let after = k.picture();
+        assert!(after.gap.unwrap() < 1e-6 && after.pitch < before.pitch);
+        assert!(!after.trackpad.is_empty(), "free glass round a smaller board is trackpad");
+        assert!(after.caps.iter().all(|c| c.frame.y >= after.bar.height), "still below the bar");
+        k.set_arrangement(Posture::Slab, None);
+        assert_eq!(k.picture(), before);
+    }
+
+    #[test]
     fn the_look_comes_from_the_theme() {
         let look = phone().look();
-        assert_eq!(look.background, Rgba { red: 0.0, green: 0.0, blue: 0.0, alpha: 1.0 });
+        assert_eq!(look.base, Rgba { red: 0.0, green: 0.0, blue: 0.0, alpha: 1.0 }, "the wells are black");
         assert!(look.legend_size > look.label_size);
     }
 }

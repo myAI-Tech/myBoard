@@ -33,6 +33,8 @@ final class KeyboardModel {
     private(set) var backFingers: UInt32 = 0
     /// The outer screen is the trackpad, so the front shows the all-keys duo-thumbs board.
     var rearTrackpad: Bool { if case .outerScreen = backPad { true } else { false } }
+    /// Arranging the board (moving, resizing, splitting): touches arrange instead of type.
+    var arranging = false
 
     @ObservationIgnored let keyboard: Keyboard
     @ObservationIgnored private var frameTimer: CADisplayLink?
@@ -41,6 +43,9 @@ final class KeyboardModel {
     private init() {
         keyboard = Keyboard(posture: .slab)
         look = keyboard.look()
+        for p in Arrangements.postures {
+            keyboard.setArrangement(posture: p, arrangement: Arrangements.load(p))
+        }
         picture = keyboard.picture()
     }
 
@@ -62,6 +67,34 @@ final class KeyboardModel {
     func update(screen: ScreenInfo, posture: Posture) {
         keyboard.setPosture(posture: posture)
         keyboard.setScreen(screen: screen)
+        picture = keyboard.picture()
+    }
+
+    // MARK: Arranging (Arrange.swift)
+
+    /// How the board for the current posture is arranged.
+    var arrangement: Arrangement { Arrangements.load(keyboard.posture()) ?? .asDesigned }
+
+    /// Arrange the current posture's board this way, and keep it.
+    func arrange(_ a: Arrangement) {
+        let p = keyboard.posture()
+        keyboard.setArrangement(posture: p, arrangement: a)
+        Arrangements.save(a, for: p)
+        picture = keyboard.picture()
+    }
+
+    /// Change one thing about the arrangement.
+    func arrange(with change: (inout Arrangement) -> Void) {
+        var a = arrangement
+        change(&a)
+        arrange(a)
+    }
+
+    /// Back to how the board file has it.
+    func resetArrangement() {
+        let p = keyboard.posture()
+        keyboard.setArrangement(posture: p, arrangement: nil)
+        Arrangements.save(nil, for: p)
         picture = keyboard.picture()
     }
 
