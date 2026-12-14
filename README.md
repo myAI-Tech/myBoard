@@ -6,6 +6,7 @@ local network. It's private: what you type goes only between your two devices, e
 nothing is kept.
 
 Released under **myAI**, open source under MIT or Apache-2.0 (see [License](#license)).
+The name and logo aren't covered by that license (see [TRADEMARKS.md](TRADEMARKS.md)).
 
 ## Shape
 
@@ -111,3 +112,10 @@ at your option.
 Unless you explicitly state otherwise, any contribution intentionally submitted for inclusion
 in the work by you, as defined in the Apache-2.0 license, shall be dual licensed as above,
 without any additional terms or conditions.
+
+### Name and logo
+
+The code is free to use under the licenses above, but the name "myBoard" and its logo are not
+part of that license. If you publish your own build (in an app store or anywhere else), please
+give it a different name and icon. The official store builds are what fund the developer
+accounts and ongoing work. See [TRADEMARKS.md](TRADEMARKS.md) for the details.
