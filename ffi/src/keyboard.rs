@@ -143,6 +143,14 @@ pub struct Picture {
     pub trackpad_mode: bool,
 }
 
+/// The back trackpad right now: fingers counting (not resting or gripping), and whether a
+/// tap-and-drag is holding the button.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Record)]
+pub struct RearStatus {
+    pub fingers: u32,
+    pub dragging: bool,
+}
+
 /// What to do after a touch or tick.
 #[derive(Debug, Clone, PartialEq, Default, uniffi::Record)]
 pub struct Reaction {
@@ -431,13 +439,30 @@ impl Keyboard {
         self.state.lock().unwrap().front(input::Event::ChooseMode(mode))
     }
 
-    /// The open Duo's back screen is available as a trackpad (size in its own points).
-    pub fn set_rear_screen(&self, width: f64, height: f64, points_per_mm: f64) {
+    /// A surface to use as the back trackpad (size in its own points). `mirrored`: true for
+    /// the real back screen (seen from behind, left and right swap); false for a practice pad
+    /// on the front screen.
+    pub fn set_rear_screen(&self, width: f64, height: f64, points_per_mm: f64, mirrored: bool) {
         let mut s = self.state.lock().unwrap();
         // Keep a 4 mm grip margin round the edge, where fingers hold the device.
         let grip = 4.0 * points_per_mm;
-        let config = RearConfig::for_screen(Size::new(width, height), grip, s.input.tuning);
+        let config =
+            RearConfig { mirror_x: mirrored, ..RearConfig::for_screen(Size::new(width, height), grip, s.input.tuning) };
         s.rear = Some(RearState::new(config));
+    }
+
+    /// Stop using a back trackpad.
+    pub fn clear_rear_screen(&self) {
+        self.state.lock().unwrap().rear = None;
+    }
+
+    /// What the back trackpad is doing, for an on-screen hint.
+    pub fn rear_status(&self) -> RearStatus {
+        let s = self.state.lock().unwrap();
+        s.rear.as_ref().map_or(RearStatus { fingers: 0, dragging: false }, |r| RearStatus {
+            fingers: r.active_fingers() as u32,
+            dragging: r.dragging(),
+        })
     }
 
     /// A touch on the back screen, in its own points.
@@ -487,7 +512,7 @@ mod tests {
     fn a_spread_on_the_back_switches_layer() {
         let k = Keyboard::new(Posture::DuoThumbs);
         k.set_screen(ScreenInfo { width: 860.0, height: 420.0, points_per_mm: 6.0, hinge: None, cutouts: vec![] });
-        k.set_rear_screen(400.0, 300.0, 6.0);
+        k.set_rear_screen(400.0, 300.0, 6.0, true);
         // Two fingers each hand near the middle, moving out to the edges.
         let starts = [(1, 160.0), (2, 170.0), (3, 230.0), (4, 240.0)];
         for (id, x) in starts {
@@ -504,6 +529,23 @@ mod tests {
             .collect();
         assert!(moved.iter().any(|r| r.redraw), "the layer changed, so the keys redraw");
         assert!(k.picture().caps.iter().any(|c| c.legend == "abc"), "a layer is showing");
+    }
+
+    #[test]
+    fn a_practice_pad_points_the_way_the_finger_goes() {
+        let k = phone();
+        k.set_rear_screen(400.0, 300.0, 6.0, false);
+        k.rear_touch(1, TouchPhase::Began, 200.0, 150.0, 0.0);
+        assert_eq!(k.rear_status().fingers, 1);
+        let moved: Vec<Event> = (1..=5)
+            .flat_map(|i| {
+                k.rear_touch(1, TouchPhase::Moved, 200.0 + 5.0 * f64::from(i), 150.0, 0.016 * f64::from(i)).send
+            })
+            .collect();
+        let dx: f32 = moved.iter().map(|e| if let Event::Pointer { dx, .. } = e { *dx } else { 0.0 }).sum();
+        assert!(dx > 0.0, "unmirrored: a finger moving right moves the pointer right");
+        k.clear_rear_screen();
+        assert_eq!(k.rear_status().fingers, 0);
     }
 
     #[test]

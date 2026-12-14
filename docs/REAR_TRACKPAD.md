@@ -124,6 +124,16 @@ knows the OS. Proposed defaults, chosen to match each OS's own trackpad:
 
 These live in the host agents (not built yet). Each should be changeable in the host's menu.
 
+## Where the app is (December 2026)
+
+- **Practice pad: works.** On the phone, top bar > **Back trackpad** opens a full-screen pad on
+  the front that feeds the same reducer, unmirrored: point, click, scroll, swipe and two-handed
+  spreads can all be tried and tuned there.
+- **The real back screen: not reached yet.** The app takes any extra scene iOS offers and makes
+  it the trackpad (`shells/ios/App/BackPad.swift`); whether iOS offers the outer screen that way
+  is untested. The practice pad shows what iOS reports (screens, scenes and their roles) to find out how the
+  outer screen can be reached while the Duo is open.
+
 ## What has to wait for the apps
 
 These can't be checked from the core; they're the first things to try on the device:

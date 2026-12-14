@@ -64,9 +64,12 @@ The Swift API (`Keyboard`, `Link`, `Event`, ...) is documented in `ffi/src/` in 
 
 ## Not done yet
 
-- **The rear trackpad.** On an open Duo, the top bar's *Back trackpad* button switches to the
-  `duo-thumbs` board, and the core is ready (`Keyboard.setRearScreen` / `rearTouch`). Reading
-  touches from the back screen waits on the first device test
-  ([docs/REAR_TRACKPAD.md](../../docs/REAR_TRACKPAD.md), item 1).
+- **The rear trackpad on the real back screen.** The top bar's **Back trackpad** button opens
+  a test: a practice pad on the front screen that runs the same back-trackpad gestures (not
+  mirrored), plus a readout of the screens and scenes iOS reports. If iOS offers the Duo's
+  outer screen to the app as an extra scene, `BackPad.swift` turns it into the trackpad by
+  itself, the front switches to the all-keys `duo-thumbs` board, and the button reads *Back
+  trackpad on*. Whether iOS does that is the open question
+  ([docs/REAR_TRACKPAD.md](../../docs/REAR_TRACKPAD.md), "What has to wait for the apps").
 - Settings (pointer speed, acceleration), the key pop-up preview, the one-handed dock, the
   orientation lock and an app icon: all in the prototype (`prototype/swift/`), to port next.

@@ -1,4 +1,5 @@
-// TouchSurface.swift: a clear view over the whole screen that hands every finger to the core.
+// TouchSurface.swift: a clear view that hands every finger to the core: the front keyboard,
+// or a back trackpad (the outer screen, or the practice pad).
 //
 // SwiftUI's gestures can't follow many fingers at once, so this is a small UIKit view. Each
 // touch gets a number for its whole life; every sample the screen took (120 Hz on some
@@ -8,28 +9,40 @@ import SwiftUI
 import UIKit
 
 struct TouchSurface: UIViewRepresentable {
-    let model: KeyboardModel
+    /// Where each touch sample goes: (touch number, phase, position, time).
+    typealias Feed = (UInt32, TouchPhase, CGPoint, TimeInterval) -> Void
+    let feed: Feed
+
+    /// The front keyboard.
+    init(model: KeyboardModel) {
+        feed = { model.touch(id: $0, phase: $1, at: $2, time: $3) }
+    }
+
+    /// A back trackpad.
+    init(rear model: KeyboardModel) {
+        feed = { model.rearTouch(id: $0, phase: $1, at: $2, time: $3) }
+    }
 
     func makeUIView(context: Context) -> SurfaceView {
         let v = SurfaceView()
-        v.model = model
+        v.onTouch = feed
         v.isMultipleTouchEnabled = true
         v.backgroundColor = .clear
         return v
     }
 
     func updateUIView(_ v: SurfaceView, context: Context) {
-        v.model = model
+        v.onTouch = feed
     }
 
     final class SurfaceView: UIView {
-        weak var model: KeyboardModel?
+        var onTouch: Feed?
         /// Each live touch's number.
         private var ids: [ObjectIdentifier: UInt32] = [:]
         private var nextID: UInt32 = 0
 
         private func feed(_ touches: Set<UITouch>, _ phase: TouchPhase, _ event: UIEvent?) {
-            guard let model else { return }
+            guard let onTouch else { return }
             for t in touches {
                 let key = ObjectIdentifier(t)
                 if phase == .began {
@@ -39,7 +52,7 @@ struct TouchSurface: UIViewRepresentable {
                 guard let id = ids[key] else { continue }
                 let samples = phase == .moved ? (event?.coalescedTouches(for: t) ?? [t]) : [t]
                 for s in samples {
-                    model.touch(id: id, phase: phase, at: s.location(in: self), time: s.timestamp)
+                    onTouch(id, phase, s.location(in: self), s.timestamp)
                 }
                 if phase == .ended || phase == .cancelled { ids[key] = nil }
             }
