@@ -39,6 +39,10 @@ struct KeyboardScreen: View {
         .onHingeChange { _, context in isClosedDuo = context.hinge?.status == .closed }
         .onAppear { model.start() }
         .onDisappear { model.stop() }
+        // Leaving the app turns the camera off; coming back doesn't turn it on by itself.
+        .onReceive(NotificationCenter.default.publisher(for: UIApplication.didEnterBackgroundNotification)) { _ in
+            BackCamera.shared.turnOff()
+        }
         .sheet(isPresented: $showPairing) { PairSheet(connection: model.connection) }
         .fullScreenCover(isPresented: $showBackPad) { BackPadTest(model: model) }
         .overlay { if model.connection.status == .localNetworkDenied { localNetworkOff } }
@@ -83,6 +87,8 @@ struct KeyboardScreen: View {
                 }
             }
             Spacer()
+            // While the back trackpad borrows the camera: its live preview, always in sight.
+            CameraBadge(camera: BackCamera.shared)
             // The back trackpad: in use on the outer screen, or try it on a practice pad.
             Button(model.rearTrackpad ? "Back trackpad on" : "Back trackpad") { showBackPad = true }
             Button(model.picture.trackpadMode ? "Keys" : "Trackpad") { model.chooseTrackpad(!model.picture.trackpadMode) }

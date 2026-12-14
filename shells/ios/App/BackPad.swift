@@ -83,22 +83,37 @@ struct BackPadTest: View {
                         Button("Done") { dismiss() }.buttonStyle(.borderedProminent)
                     }
                     Text("Fingers: \(model.backFingers)").monospacedDigit()
+                    outerScreenSwitch
                     Text(Self.cheatSheet).font(.caption).foregroundStyle(.secondary)
                     Text(Self.report()).font(.caption.monospaced()).foregroundStyle(.secondary)
                 }
                 .padding(24)
                 TouchSurface(rear: model)
-                    .padding(.top, 170)
+                    .padding(.top, 250)
             }
             .foregroundStyle(Color(model.look.legend))
             .onAppear {
                 // Only the area below the notes counts as the pad.
-                let pad = CGSize(width: proxy.size.width, height: max(0, proxy.size.height - 170))
+                let pad = CGSize(width: proxy.size.width, height: max(0, proxy.size.height - 250))
                 if model.backPad == .off { model.startBackPad(.practice, size: pad) }
             }
             .onDisappear { if model.backPad == .practice { model.stopBackPad() } }
         }
         .ignoresSafeArea()
+    }
+
+    /// The real back screen: iOS lends it only while the camera runs, so say so plainly.
+    private var outerScreenSwitch: some View {
+        let camera = BackCamera.shared
+        return VStack(alignment: .leading, spacing: 4) {
+            Toggle("Use the outer screen (turns the camera on)", isOn: Binding(
+                get: { camera.isOn },
+                set: { $0 ? camera.turnOn() : camera.turnOff() }))
+            Text("iOS only lends apps the outer screen while their camera is running. myBoard shows a small live preview in the top bar and records, saves and sends nothing.")
+                .font(.caption2).foregroundStyle(.secondary)
+            if let problem = camera.problem { Text(problem).font(.caption2).foregroundStyle(.orange) }
+        }
+        .frame(maxWidth: 520)
     }
 
     private static let cheatSheet = """
