@@ -29,6 +29,9 @@ targets:
       - name: Build the Rust core
         script: '"$SRCROOT/build-core.sh"'
         basedOnDependencyAnalysis: false
+        # Declared so Xcode waits for it before compiling, even on the very first build.
+        outputFiles:
+          - $(SRCROOT)/Generated/myboard_ffi.swift
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: org.myai.myboard
