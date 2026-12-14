@@ -7,6 +7,7 @@
 //   KeyboardModel.swift   holds the core's Keyboard, runs the frame tick, forwards events
 //   Connection.swift      finds your computer (Bonjour) and moves bytes over the socket
 //   PairSheet.swift       the "type the code from your computer" sheet
+//   BackPad.swift         the back trackpad: the Duo's outer screen, or a practice pad
 //   Device.swift          small facts about this device: posture, density, own addresses
 //   Keychain.swift        keeps each computer's paired key, on this device only
 //
@@ -18,6 +19,9 @@ import SwiftUI
 
 @main
 struct MyBoardApp: App {
+    /// Hands any extra screen iOS offers (the Duo's outer screen) to the back trackpad.
+    @UIApplicationDelegateAdaptor(AppDelegate.self) private var appDelegate
+
     var body: some Scene {
         WindowGroup {
             KeyboardScreen()

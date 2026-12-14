@@ -9,7 +9,8 @@ import SwiftUI
 import UIKit
 
 struct KeyboardScreen: View {
-    @State private var model = KeyboardModel()
+    @State private var model = KeyboardModel.shared
+    @State private var showBackPad = false
     @State private var showPairing = false
     @State private var isClosedDuo = false
 
@@ -27,7 +28,7 @@ struct KeyboardScreen: View {
                 Color(model.look.background)
                 board
                 TouchSurface(model: model)
-                topBar(hasHinge: hinge != nil)
+                topBar
             }
             // Lay out again whenever the screen (size, rotation, hinge) or posture changes.
             .onChange(of: screen, initial: true) { model.update(screen: screen, posture: posture) }
@@ -39,6 +40,7 @@ struct KeyboardScreen: View {
         .onAppear { model.start() }
         .onDisappear { model.stop() }
         .sheet(isPresented: $showPairing) { PairSheet(connection: model.connection) }
+        .fullScreenCover(isPresented: $showBackPad) { BackPadTest(model: model) }
         .overlay { if model.connection.status == .localNetworkDenied { localNetworkOff } }
     }
 
@@ -70,7 +72,7 @@ struct KeyboardScreen: View {
 
     // MARK: The top bar
 
-    private func topBar(hasHinge: Bool) -> some View {
+    private var topBar: some View {
         let status = model.connection.status
         let dot = status.isConnected ? (model.connection.paused ? model.look.paused : model.look.ok) : model.look.waiting
         return HStack(spacing: 12) {
@@ -81,9 +83,8 @@ struct KeyboardScreen: View {
                 }
             }
             Spacer()
-            if hasHinge {
-                Button(model.rearTrackpad ? "Front trackpad" : "Back trackpad") { model.rearTrackpad.toggle() }
-            }
+            // The back trackpad: in use on the outer screen, or try it on a practice pad.
+            Button(model.rearTrackpad ? "Back trackpad on" : "Back trackpad") { showBackPad = true }
             Button(model.picture.trackpadMode ? "Keys" : "Trackpad") { model.chooseTrackpad(!model.picture.trackpadMode) }
             Button(model.connection.paused ? "Resume" : "Pause") { model.connection.paused.toggle() }
         }

@@ -13,18 +13,32 @@ import UIKit
 
 @Observable
 final class KeyboardModel {
+    /// The one model: the keyboard screen and the outer (back) screen share it.
+    static let shared = KeyboardModel()
+
     /// What to draw. Replaced only when the core says it changed.
     private(set) var picture: Picture
     let look: Look
     let connection = Connection()
-    /// On the open Duo: use the back screen as the trackpad (the duo-thumbs board).
-    var rearTrackpad = false
+    /// Where back-trackpad touches come from, if anywhere.
+    enum BackPad: Equatable {
+        case off
+        /// A practice pad on the front screen (not mirrored).
+        case practice
+        /// The real outer screen, which iOS gave us as a scene with this role.
+        case outerScreen(String)
+    }
+    private(set) var backPad: BackPad = .off
+    /// Fingers counting on the back trackpad right now (for the hint).
+    private(set) var backFingers: UInt32 = 0
+    /// The outer screen is the trackpad, so the front shows the all-keys duo-thumbs board.
+    var rearTrackpad: Bool { if case .outerScreen = backPad { true } else { false } }
 
     @ObservationIgnored let keyboard: Keyboard
     @ObservationIgnored private var frameTimer: CADisplayLink?
     @ObservationIgnored private let haptic = UIImpactFeedbackGenerator(style: .light)
 
-    init() {
+    private init() {
         keyboard = Keyboard(posture: .slab)
         look = keyboard.look()
         picture = keyboard.picture()
@@ -55,6 +69,25 @@ final class KeyboardModel {
 
     func touch(id: UInt32, phase: TouchPhase, at p: CGPoint, time: TimeInterval) {
         act(keyboard.touch(id: id, phase: phase, x: p.x, y: p.y, time: time))
+    }
+
+    /// Start a back trackpad of this size (in that surface's points).
+    func startBackPad(_ pad: BackPad, size: CGSize) {
+        let mirrored = pad != .practice
+        keyboard.setRearScreen(width: size.width, height: size.height, pointsPerMm: Device.pointsPerMM, mirrored: mirrored)
+        backPad = pad
+    }
+
+    func stopBackPad() {
+        keyboard.clearRearScreen()
+        backPad = .off
+        backFingers = 0
+    }
+
+    func rearTouch(id: UInt32, phase: TouchPhase, at p: CGPoint, time: TimeInterval) {
+        act(keyboard.rearTouch(id: id, phase: phase, x: p.x, y: p.y, time: time))
+        let fingers = keyboard.rearStatus().fingers
+        if fingers != backFingers { backFingers = fingers }
     }
 
     func chooseTrackpad(_ on: Bool) {
