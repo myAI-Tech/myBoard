@@ -129,7 +129,12 @@ struct CameraBadge: View {
                 .frame(width: 56, height: 32)
                 .clipShape(RoundedRectangle(cornerRadius: 6))
                 .sceneAccessory {
-                    CameraCaptureAccessory(isEnabled: camera.isOn) {
+                    // A binding: iOS may switch the accessory off itself, and then the
+                    // camera goes off too.
+                    CameraCaptureAccessory(isEnabled: Binding(
+                        get: { camera.isOn },
+                        set: { if !$0 { camera.turnOff() } }
+                    )) {
                         OuterTrackpad()
                     }
                     .onAvailabilityChange { camera.outerScreenShown = $0 }
