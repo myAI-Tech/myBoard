@@ -51,25 +51,25 @@ real phone for typing and pointing.
 | `setup.sh` | one-step setup: tools, core, project, open Xcode |
 | `build-core.sh` | builds the Rust core for iOS and writes its Swift API into `Generated/` |
 | `App/MyBoardApp.swift` | the entry point, and a map of the other files |
-| `App/KeyboardScreen.swift` | draws the board, the top bar and the pairing sheet button |
+| `App/KeyboardScreen.swift` | draws the all-glass board (keys set in wells), the top bar and the pairing sheet button |
+| `App/Arrange.swift` | **Arrange** mode: drag to move, pinch to resize, Split / Join, trackpad areas; saved per posture |
 | `App/TouchSurface.swift` | a multi-touch view that hands every finger to the core |
 | `App/KeyboardModel.swift` | holds the core's `Keyboard`; touch -> core -> events -> connection |
 | `App/Connection.swift` | Bonjour and the socket; hands bytes to the core's `Link` |
 | `App/PairSheet.swift` | type the code from your computer |
 | `App/Device.swift` | posture (which board), screen density, this phone's addresses |
 | `App/Keychain.swift` | keeps each computer's paired key, on this device only |
+| `App/BackPad.swift` | the back trackpad: the practice pad and the outer-screen routing |
+| `App/BackCamera.swift` | the camera the outer screen needs, its always-visible preview badge |
 | `Generated/` | written by `build-core.sh`; never committed |
 
 The Swift API (`Keyboard`, `Link`, `Event`, ...) is documented in `ffi/src/` in the repo root.
 
 ## Not done yet
 
-- **The rear trackpad on the real back screen.** The top bar's **Back trackpad** button opens
-  a test: a practice pad on the front screen that runs the same back-trackpad gestures (not
-  mirrored), plus a readout of the screens and scenes iOS reports. If iOS offers the Duo's
-  outer screen to the app as an extra scene, `BackPad.swift` turns it into the trackpad by
-  itself, the front switches to the all-keys `duo-thumbs` board, and the button reads *Back
-  trackpad on*. Whether iOS does that is the open question
-  ([docs/REAR_TRACKPAD.md](../../docs/REAR_TRACKPAD.md), "What has to wait for the apps").
+- **The rear trackpad on the real back screen** still needs trying on a Duo: iOS reaches the
+  outer screen only through a camera accessory, so the back trackpad turns the camera on, with
+  its preview always in sight (`BackCamera.swift`,
+  [docs/REAR_TRACKPAD.md](../../docs/REAR_TRACKPAD.md)).
 - Settings (pointer speed, acceleration), the key pop-up preview, the one-handed dock, the
   orientation lock and an app icon: all in the prototype (`prototype/swift/`), to port next.

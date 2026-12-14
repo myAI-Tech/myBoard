@@ -12,6 +12,7 @@
 //! | [`theme`]    | reads theme files (`style/themes/*.toml`) into [`theme::Theme`]      |
 //! | [`reach`]    | which characters a board can type                                    |
 //! | [`layout`]   | (board, screen, reserved areas) -> a rectangle per key               |
+//! | [`arrange`]  | your own arrangement: move, resize, split or join, trackpad areas    |
 //! | [`face`]     | what each key's cap shows right now (layer, Shift)                   |
 //! | [`input`]    | the touch reducer: (state, touch) -> (new state, messages to send)   |
 //! | [`rearpad`]  | the open Duo's back screen as a trackpad: taps, scrolls, swipes      |
@@ -28,6 +29,7 @@
 //! take values and return new values. Where a function body uses `let mut`, the mutation is
 //! local to that call: callers only ever see inputs go in and results come out.
 
+pub mod arrange;
 pub mod channel;
 pub mod dsl;
 pub mod face;

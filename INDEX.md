@@ -50,6 +50,7 @@ built for iOS and its Swift API), `shells/ios/myBoard.xcodeproj` (from `project.
 | `dsl` | reads and checks board files; which board each posture uses |
 | `theme` | reads and checks the theme file |
 | `layout` | (board, screen, camera and hinge) -> a rectangle for every key |
+| `arrange` | the person's own arrangement on top: moved, resized, split or joined, trackpad areas in the free glass |
 | `face` | what each key's cap shows right now (layer, Shift) |
 | `reach` | which characters a board can type (every board must type all of ASCII) |
 | `input` | the front screen: touches in, key presses and pointer moves out |

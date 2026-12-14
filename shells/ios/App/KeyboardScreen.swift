@@ -1,5 +1,8 @@
 // KeyboardScreen.swift: the one screen. Draws the board the core laid out, the top bar, and
-// lays the touch surface over it all.
+// lays the touch surface over it all (or, while arranging, the arrange surface).
+//
+// The look is all glass: no plate under the keys. Each key sits in its own shallow well in
+// the glass, and trackpad areas are faintly etched into the same glass.
 //
 // Nothing here decides a position or a colour: key frames, legends, the trackpad and the bar
 // come from `Picture`, colours and sizes from `Look` (both from the core, which reads
@@ -26,8 +29,9 @@ struct KeyboardScreen: View {
 
             ZStack(alignment: .topLeading) {
                 Color(model.look.background)
+                glass
                 board
-                TouchSurface(model: model)
+                if model.arranging { ArrangeSurface(model: model) } else { TouchSurface(model: model) }
                 topBar
             }
             // Lay out again whenever the screen (size, rotation, hinge) or posture changes.
@@ -48,35 +52,54 @@ struct KeyboardScreen: View {
         .overlay { if model.connection.status == .localNetworkDenied { localNetworkOff } }
     }
 
-    // MARK: The board
+    // MARK: The glass and the board
+
+    /// The whole surface is one sheet of glass: a faint sheen from the top, catching the light.
+    private var glass: some View {
+        LinearGradient(colors: [Color.white.opacity(0.045), .clear], startPoint: .top, endPoint: .center)
+            .allowsHitTesting(false)
+    }
 
     private var board: some View {
         let pic = model.picture
         let look = model.look
         let pitch = pic.pitch
         return ZStack(alignment: .topLeading) {
-            // The trackpad areas, brighter while the surface is a trackpad.
+            // Trackpad areas, etched into the glass; brighter while the surface is a trackpad.
             ForEach(Array(pic.trackpad.enumerated()), id: \.offset) { _, area in
-                RoundedRectangle(cornerRadius: 14)
-                    .fill(Color.white.opacity(pic.trackpadMode ? 0.07 : 0.025))
-                    .place(area.rect.insetBy(dx: 8, dy: 8))
+                let shape = RoundedRectangle(cornerRadius: 14)
+                shape.fill(Color.white.opacity(pic.trackpadMode ? 0.06 : 0.02))
+                    .overlay(shape.strokeBorder(Color.white.opacity(pic.trackpadMode ? 0.16 : 0.07), lineWidth: 1))
+                    .place(area.rect.insetBy(dx: 6, dy: 6))
             }
-            // The base under the keys, then each cap.
-            RoundedRectangle(cornerRadius: pitch * 0.18)
-                .fill(Color(look.base))
-                .place(pic.board.rect.insetBy(dx: -pitch * 0.12, dy: -pitch * 0.12))
+            // Each key in its well.
             ForEach(Array(pic.caps.enumerated()), id: \.offset) { _, cap in
                 KeyCap(cap: cap, look: look, pitch: pitch)
             }
             .opacity(pic.trackpadMode ? look.dimmedLayer : 1)
             .animation(.easeOut(duration: 0.15), value: pic.trackpadMode)
         }
+        // Drawn as one image: many soft shadows stay cheap when a key redraws.
+        .drawingGroup()
         .allowsHitTesting(false)
     }
 
     // MARK: The top bar
 
     private var topBar: some View {
+        Group {
+            if model.arranging { ArrangeBar(model: model) } else { controls }
+        }
+        // Plain buttons: the system glass style drew overlapping grey circles here.
+        .buttonStyle(.plain)
+        .font(.callout)
+        .foregroundStyle(Color(model.look.legend))
+        .padding(.horizontal, 16 + max(Self.sideInsets.left, Self.sideInsets.right))
+        .place(model.picture.bar.rect)
+        .background(Color(model.look.bar).place(model.picture.bar.rect))
+    }
+
+    private var controls: some View {
         let status = model.connection.status
         let dot = status.isConnected ? (model.connection.paused ? model.look.paused : model.look.ok) : model.look.waiting
         return HStack(spacing: 12) {
@@ -93,14 +116,8 @@ struct KeyboardScreen: View {
             Button(model.rearTrackpad ? "Back trackpad on" : "Back trackpad") { showBackPad = true }
             Button(model.picture.trackpadMode ? "Keys" : "Trackpad") { model.chooseTrackpad(!model.picture.trackpadMode) }
             Button(model.connection.paused ? "Resume" : "Pause") { model.connection.paused.toggle() }
+            Button("Arrange") { model.arranging = true }
         }
-        // Plain buttons: the system glass style drew overlapping grey circles here.
-        .buttonStyle(.plain)
-        .font(.callout)
-        .foregroundStyle(Color(model.look.legend))
-        .padding(.horizontal, 16 + max(Self.sideInsets.left, Self.sideInsets.right))
-        .place(model.picture.bar.rect)
-        .background(Color(model.look.bar).place(model.picture.bar.rect))
     }
 
     /// The window's left and right safe-area insets (rounded corners, the camera): the bar's
@@ -130,15 +147,22 @@ struct KeyboardScreen: View {
     }
 }
 
-/// One key cap: a rounded rectangle with its legend, and a lamp on Shift, Sym and Num.
+/// One key: a well sunk into the glass (the `base` colour, shaded on its inside edge), and the
+/// cap resting in it with its legend, and a lamp on Shift, Sym and Num.
 private struct KeyCap: View {
     let cap: Cap
     let look: Look
     let pitch: Double
 
     var body: some View {
+        let rim = pitch * look.gap * 0.4 // how far the well shows round the cap
+        let well = RoundedRectangle(cornerRadius: pitch * look.corner + rim)
+        well.fill(Color(look.base).shadow(.inner(color: .black.opacity(0.9), radius: 2, y: 1.5)))
+            .overlay(well.strokeBorder(Color.white.opacity(0.06), lineWidth: 0.5)) // the lip catching light
+            .place(cap.frame.rect.insetBy(dx: -rim, dy: -rim))
         RoundedRectangle(cornerRadius: pitch * look.corner)
-            .fill(Color(cap.pressed ? look.capPressed : look.cap))
+            .fill(Color(cap.pressed ? look.capPressed : look.cap)
+                .shadow(.inner(color: .white.opacity(cap.pressed ? 0 : 0.07), radius: 0.5, y: 0.5)))
             .overlay(alignment: .topLeading) {
                 if let lit = cap.lamp {
                     Circle().fill(lit ? Color(look.ok) : Color.white.opacity(0.12))
