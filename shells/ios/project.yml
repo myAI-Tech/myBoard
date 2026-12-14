@@ -55,6 +55,9 @@ targets:
         NSLocalNetworkUsageDescription: myBoard finds your computer on your local network and sends it your typing and pointer moves directly, encrypted. Nothing leaves your network.
         NSBonjourServices:
           - _myboard._tcp
+        # Only for the back trackpad, and only when you switch it on: iOS lends apps the Duo's
+        # outer screen while their camera is running (see App/BackCamera.swift).
+        NSCameraUsageDescription: On an open iPhone Duo, iOS only lends apps the outer screen while their camera is running. myBoard turns the camera on only when you use the outer screen as a trackpad, shows a small live preview, and records, saves and sends nothing.
         UIApplicationSceneManifest:
           UIApplicationSupportsMultipleScenes: false
         UISupportedInterfaceOrientations:

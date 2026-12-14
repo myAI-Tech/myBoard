@@ -7,7 +7,8 @@
 //   KeyboardModel.swift   holds the core's Keyboard, runs the frame tick, forwards events
 //   Connection.swift      finds your computer (Bonjour) and moves bytes over the socket
 //   PairSheet.swift       the "type the code from your computer" sheet
-//   BackPad.swift         the back trackpad: the Duo's outer screen, or a practice pad
+//   BackPad.swift         the back trackpad test: a practice pad, and what iOS reports
+//   BackCamera.swift      the Duo's outer screen as the trackpad (iOS lends it with the camera on)
 //   Device.swift          small facts about this device: posture, density, own addresses
 //   Keychain.swift        keeps each computer's paired key, on this device only
 //

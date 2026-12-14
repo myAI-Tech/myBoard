@@ -129,10 +129,14 @@ These live in the host agents (not built yet). Each should be changeable in the 
 - **Practice pad: works.** On the phone, top bar > **Back trackpad** opens a full-screen pad on
   the front that feeds the same reducer, unmirrored: point, click, scroll, swipe and two-handed
   spreads can all be tried and tuned there.
-- **The real back screen: not reached yet.** The app takes any extra scene iOS offers and makes
-  it the trackpad (`shells/ios/App/BackPad.swift`); whether iOS offers the outer screen that way
-  is untested. The practice pad shows what iOS reports (screens, scenes and their roles) to find out how the
-  outer screen can be reached while the Duo is open.
+- **The real back screen: only through the camera.** iOS 27.1 lends apps the outer screen
+  while the Duo is open only through `CameraCaptureAccessory`, which needs the app's camera
+  running with a live preview (Apple, developer forums: "the only way to use both inner and
+  outer displays at the same time"; touches on it work). Without it, iOS offers no extra
+  scene: the first device test registered nothing. So the test screen has a switch, *Use the
+  outer screen (turns the camera on)*: a small live preview sits in the top bar and the outer
+  screen becomes the trackpad (`shells/ios/App/BackCamera.swift`). This is an experiment: the
+  camera light stays on, and App Review may ask why a keyboard runs the camera.
 
 ## What has to wait for the apps
 
