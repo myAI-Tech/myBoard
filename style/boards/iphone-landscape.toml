@@ -1,8 +1,8 @@
-# A phone held sideways: the halves sit against the screen edges, under the thumbs, with the
-# trackpad above and between them. The right half is 7 wide for a 2u x 2u Return.
+# A phone held sideways: one seamless board, like a laptop's, with the trackpad in the glass
+# above it. (Arrange can split it into halves.) The right half is 7 wide for a 2u x 2u Return.
 # Layers come from `split`.
 name = "iphone-landscape"
-gap = 1.0                 # at least one key between the halves
+gap = 0.0                 # the halves meet: one board
 inherits_layers = "split"
 
 [unit]
@@ -10,7 +10,7 @@ max_mm = 19.0
 min_mm = 9.0
 
 [trackpad]
-place = ["above", "between"]
+place = ["above"]
 share = 0.2
 
 [[reserve]]
@@ -20,7 +20,6 @@ size = 54
 
 [[half]]
 side = "left"
-anchor = "edge"
 columns = 6
 rows = [
   "esc 1 2 3 4 5",
@@ -32,7 +31,6 @@ rows = [
 
 [[half]]
 side = "right"
-anchor = "edge"
 columns = 7
 rows = [
   "6 7 8 9 0 minus backspace",

@@ -604,11 +604,11 @@ mod tests {
     fn an_arrangement_moves_the_keys_and_none_puts_them_back() {
         let k = phone();
         let before = k.picture();
-        assert!(before.gap.unwrap() > 0.5, "the sideways board is split");
-        let joined = Arrangement { scale: 0.8, dx: 0.0, dy: 0.0, gap: Some(0.0), trackpad: Some(true) };
-        k.set_arrangement(Posture::Slab, Some(joined));
+        assert!(before.gap.unwrap() < 1e-6, "the sideways board is one seamless block");
+        let split = Arrangement { scale: 0.8, dx: 0.0, dy: 0.0, gap: Some(1.0), trackpad: Some(true) };
+        k.set_arrangement(Posture::Slab, Some(split));
         let after = k.picture();
-        assert!(after.gap.unwrap() < 1e-6 && after.pitch < before.pitch);
+        assert!((after.gap.unwrap() - 1.0).abs() < 1e-6 && after.pitch < before.pitch);
         assert!(!after.trackpad.is_empty(), "free glass round a smaller board is trackpad");
         assert!(after.caps.iter().all(|c| c.frame.y >= after.bar.height), "still below the bar");
         k.set_arrangement(Posture::Slab, None);

@@ -31,7 +31,12 @@ struct KeyboardScreen: View {
                 Color(model.look.background)
                 glass
                 board
-                if model.arranging { ArrangeSurface(model: model) } else { TouchSurface(model: model) }
+                if model.arranging {
+                    ArrangeOutline(model: model)
+                    ArrangeSurface(model: model)
+                } else {
+                    TouchSurface(model: model)
+                }
                 topBar
             }
             // Lay out again whenever the screen (size, rotation, hinge) or posture changes.

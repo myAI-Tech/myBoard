@@ -7,6 +7,7 @@
 // (docs/PRIVACY.md, row 6).
 
 import SwiftUI
+import UIKit
 
 /// Saved arrangements, one per posture.
 enum Arrangements {
@@ -42,48 +43,104 @@ extension Arrangement {
 }
 
 /// Laid over the board while arranging, instead of the touch surface: one finger drags the
-/// board, two fingers pinch it bigger or smaller. Nothing is typed meanwhile.
-struct ArrangeSurface: View {
+/// board, two fingers pinch it bigger or smaller (and drag it too). Nothing is typed meanwhile.
+///
+/// UIKit's pan and pinch recognizers, running together: SwiftUI's drag gesture claimed the
+/// first finger and the pinch never started.
+struct ArrangeSurface: UIViewRepresentable {
     let model: KeyboardModel
-    /// The arrangement and the board's centre when the gesture began.
-    @State private var start: (Arrangement, CGPoint)?
+
+    func makeCoordinator() -> Arranger { Arranger(model: model) }
+
+    func makeUIView(context: Context) -> UIView {
+        let v = UIView()
+        v.backgroundColor = .clear
+        let pan = UIPanGestureRecognizer(target: context.coordinator, action: #selector(Arranger.pan(_:)))
+        let pinch = UIPinchGestureRecognizer(target: context.coordinator, action: #selector(Arranger.pinch(_:)))
+        for g in [pan, pinch] as [UIGestureRecognizer] {
+            g.delegate = context.coordinator
+            v.addGestureRecognizer(g)
+        }
+        return v
+    }
+
+    func updateUIView(_ v: UIView, context: Context) {}
+
+    /// Turns the two gestures into one `Arrangement`, from where the board was when they began.
+    final class Arranger: NSObject, UIGestureRecognizerDelegate {
+        let model: KeyboardModel
+        /// The arrangement and the board's centre when the first gesture began.
+        private var start: (Arrangement, CGPoint)?
+        private var move = CGSize.zero
+        private var zoom = 1.0
+        /// Gestures still going.
+        private var active = 0
+
+        init(model: KeyboardModel) { self.model = model }
+
+        func gestureRecognizer(_ g: UIGestureRecognizer, shouldRecognizeSimultaneouslyWith other: UIGestureRecognizer) -> Bool {
+            true
+        }
+
+        @objc func pan(_ g: UIPanGestureRecognizer) {
+            let t = g.translation(in: g.view)
+            follow(g.state) { self.move = CGSize(width: t.x, height: t.y) }
+        }
+
+        @objc func pinch(_ g: UIPinchGestureRecognizer) {
+            follow(g.state) { self.zoom = g.scale }
+        }
+
+        private func follow(_ state: UIGestureRecognizer.State, _ update: () -> Void) {
+            switch state {
+            case .began:
+                if active == 0 {
+                    let board = model.picture.board.rect
+                    start = (model.arrangement, CGPoint(x: board.midX, y: board.midY))
+                    move = .zero
+                    zoom = 1
+                }
+                active += 1
+                update()
+            case .changed:
+                update()
+            default: // ended, cancelled, failed
+                active = max(0, active - 1)
+                if active == 0 { settle(); return }
+            }
+            guard let (a, _) = start else { return }
+            var next = a
+            next.dx = a.dx + move.width
+            next.dy = a.dy + move.height
+            next.scale = min(1, max(0.5, a.scale * zoom))
+            model.arrange(next)
+        }
+
+        /// The core keeps the board on screen, so a drag past the edge stops there. Save where
+        /// the board really went, so dragging back moves it straight away.
+        private func settle() {
+            guard let (a, centre) = start else { return }
+            start = nil
+            let board = model.picture.board.rect
+            var done = model.arrangement
+            done.dx = a.dx + board.midX - centre.x
+            done.dy = a.dy + board.midY - centre.y
+            model.arrange(done)
+        }
+    }
+}
+
+/// The board's outline while arranging, so it's clear the keys are being arranged.
+struct ArrangeOutline: View {
+    let model: KeyboardModel
 
     var body: some View {
-        Color.clear
-            .contentShape(Rectangle())
-            .gesture(SimultaneousGesture(DragGesture(minimumDistance: 0), MagnifyGesture()).onChanged { g in
-                let (a, _) = begin()
-                var next = a
-                if let drag = g.first { next.dx = a.dx + drag.translation.width; next.dy = a.dy + drag.translation.height }
-                if let pinch = g.second { next.scale = min(1, max(0.5, a.scale * pinch.magnification)) }
-                model.arrange(next)
-            }.onEnded { _ in settle() })
-            .overlay {
-                // The board's outline and a hint, so it's clear the keys are being arranged.
-                RoundedRectangle(cornerRadius: model.picture.pitch * 0.25)
-                    .strokeBorder(Color(model.look.accent), style: StrokeStyle(lineWidth: 1.5, dash: [6, 4]))
-                    .frame(width: model.picture.board.width + 16, height: model.picture.board.height + 16)
-                    .position(x: model.picture.board.rect.midX, y: model.picture.board.rect.midY)
-                    .allowsHitTesting(false)
-            }
-    }
-
-    private func begin() -> (Arrangement, CGPoint) {
-        if let start { return start }
-        let s = (model.arrangement, CGPoint(x: model.picture.board.rect.midX, y: model.picture.board.rect.midY))
-        start = s
-        return s
-    }
-
-    /// The core keeps the board on screen, so a drag past the edge stops there. Save where
-    /// the board really went, so dragging back moves it straight away.
-    private func settle() {
-        guard let (a, centre) = start else { return }
-        start = nil
-        var done = model.arrangement
-        done.dx = a.dx + model.picture.board.rect.midX - centre.x
-        done.dy = a.dy + model.picture.board.rect.midY - centre.y
-        model.arrange(done)
+        let board = model.picture.board.rect
+        RoundedRectangle(cornerRadius: model.picture.pitch * 0.25)
+            .strokeBorder(Color(model.look.accent), style: StrokeStyle(lineWidth: 1.5, dash: [6, 4]))
+            .frame(width: board.width + 16, height: board.height + 16)
+            .position(x: board.midX, y: board.midY)
+            .allowsHitTesting(false)
     }
 }
 
