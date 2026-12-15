@@ -2,7 +2,6 @@ board split on duo-open (860 x 420 pt, 6 pt/mm)
 pitch 59.0 pt (9.8 mm), row 59.0 pt, clear true, cramped false
 board       57.9   116.9   744.2   295.1
 trackpad     0.0    54.0   860.0    58.9
-trackpad   417.9   116.9    24.2   295.1
 L esc              57.9   116.9    59.0    59.0
 L 1               116.9   116.9    59.0    59.0
 L 2               175.9   116.9    59.0    59.0

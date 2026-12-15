@@ -119,6 +119,7 @@ final class KeyboardModel {
 
     func rearTouch(id: UInt32, phase: TouchPhase, at p: CGPoint, time: TimeInterval) {
         act(keyboard.rearTouch(id: id, phase: phase, x: p.x, y: p.y, time: time))
+        BackCamera.shared.touched() // keeps the camera from timing out
         let fingers = keyboard.rearStatus().fingers
         if fingers != backFingers { backFingers = fingers }
     }

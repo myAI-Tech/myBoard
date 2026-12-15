@@ -4,9 +4,11 @@
 // preview (`CameraCaptureAccessory`, iOS 27.1; Apple: "the only way to use both inner and
 // outer displays at the same time"). So this mode, which you switch on yourself:
 //
-// - runs one camera at the lowest quality, showing a small live preview in the top bar,
+// - runs one camera at the lowest quality and 15 frames a second (the least work the camera
+//   can do), showing a small live preview in the top bar,
 // - puts a full-screen trackpad on the outer screen,
-// - and turns the camera off the moment you switch the mode off or leave the app.
+// - and turns the camera off the moment you switch the mode off or leave the app, or after
+//   five minutes with no finger on the back.
 //
 // Privacy: the camera's picture only ever goes to the preview on screen. There is no video,
 // photo or frame output anywhere in myBoard, so nothing is recorded, analysed, saved or sent.
@@ -31,6 +33,11 @@ final class BackCamera {
     /// The capture session: one camera input, and nothing taking frames out of it.
     @ObservationIgnored let session = AVCaptureSession()
     @ObservationIgnored private let queue = DispatchQueue(label: "myboard.camera")
+    /// The last touch on the back, and the timer that turns the camera off when it's old.
+    @ObservationIgnored private var lastTouch = Date()
+    @ObservationIgnored private var idleTimer: Timer?
+    /// No finger on the back for this long turns the camera off, to save battery.
+    static let idleLimit: TimeInterval = 5 * 60
 
     private init() {}
 
@@ -44,12 +51,23 @@ final class BackCamera {
                     return
                 }
                 self.isOn = true
+                self.touched()
+                self.idleTimer?.invalidate()
+                self.idleTimer = Timer.scheduledTimer(withTimeInterval: 30, repeats: true) { [weak self] _ in
+                    guard let self, Date().timeIntervalSince(self.lastTouch) > Self.idleLimit else { return }
+                    self.turnOff()
+                }
                 self.queue.async { self.start() }
             }
         }
     }
 
+    /// A finger on the back: the camera stays on a while longer.
+    func touched() { lastTouch = Date() }
+
     func turnOff() {
+        idleTimer?.invalidate()
+        idleTimer = nil
         isOn = false
         outerScreenShown = false
         queue.async { if self.session.isRunning { self.session.stopRunning() } }
@@ -64,12 +82,23 @@ final class BackCamera {
                 session.addInput(input)
             }
             session.commitConfiguration()
+            if let camera = (session.inputs.first as? AVCaptureDeviceInput)?.device { Self.slowDown(camera) }
         }
         guard !session.inputs.isEmpty else {
             DispatchQueue.main.async { self.problem = "No camera available."; self.isOn = false }
             return
         }
         session.startRunning()
+    }
+
+    /// 15 frames a second, if the camera can go that slow: about half the work of 30.
+    private static func slowDown(_ camera: AVCaptureDevice) {
+        let fifteen = CMTime(value: 1, timescale: 15)
+        let canDo = camera.activeFormat.videoSupportedFrameRateRanges.contains { $0.minFrameRate <= 15 }
+        guard canDo, (try? camera.lockForConfiguration()) != nil else { return }
+        camera.activeVideoMinFrameDuration = fifteen
+        camera.activeVideoMaxFrameDuration = fifteen
+        camera.unlockForConfiguration()
     }
 
     /// The outer ultra-wide camera if there is one, else any camera.

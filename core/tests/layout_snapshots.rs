@@ -151,9 +151,10 @@ fn iphone_air() {
     // Return is 2u by 2u.
     let enter = l.keys.iter().find(|k| k.key == KeyId::Enter).unwrap();
     assert!((enter.rect.width - 2.0 * l.pitch).abs() < 1e-9 && (enter.rect.height - 2.0 * l.row_height).abs() < 1e-9);
-    // The halves sit against the screen edges.
-    let margin = 8.0;
-    assert!((l.board.x - margin).abs() < 1e-9 && (l.board.max_x() - (IPHONE_AIR.size.width - margin)).abs() < 1e-9);
+    // One seamless board: the halves meet, centred on the screen.
+    let side = |s| l.keys.iter().filter(|k| k.side == s).map(|k| k.rect).reduce(|a, b| a.union(&b)).unwrap();
+    assert!((side(Side::Right).x - side(Side::Left).max_x()).abs() < 1e-9, "no gap between the halves");
+    assert!((l.board.mid_x() - IPHONE_AIR.size.width / 2.0).abs() < 1e-9, "centred");
 }
 
 #[test]
