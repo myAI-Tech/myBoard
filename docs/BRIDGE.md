@@ -5,6 +5,10 @@
 > `_dukeys._tcp`) name the Swift prototype, now in `prototype/swift/`. As the Rust core and new apps
 > take each piece over, update the row to point at the new code, in the same commit.
 
+> **Superseded for devices:** [EXTERNAL_DEVICES.md](EXTERNAL_DEVICES.md) now describes how a
+> device receives myBoard, with myBoard's own pairing and encryption on every link. The BLE
+> layout below is the prototype's, kept for reference.
+
 **Status: a specification only. No firmware exists yet.** The phone side has the format
 (`BridgeReport` in `Sources/DuoKeys/InputTransport.swift`). `BLEBridgeTransport` is still a
 stub.
