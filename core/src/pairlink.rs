@@ -11,7 +11,8 @@
 //! - `name`: the computer's name on Bonjour, so the phone picks the right one and remembers
 //!   it under the name it will find it by next time.
 //! - `at` (optional, repeatable): addresses to try when Bonjour is blocked. Only addresses on
-//!   the local network are accepted ([`crate::privacy::is_local`]).
+//!   the local network are kept ([`crate::privacy::is_local`]); any others are dropped, never
+//!   dialled.
 //!
 //! Pure: [`link`] writes one, [`parse`] reads one and refuses anything malformed.
 
@@ -55,9 +56,9 @@ pub fn parse(s: &str) -> Option<PairLink> {
     };
     let code = PairingCode::parse(&one("code")?)?;
     let name = one("name").filter(|n| !n.is_empty() && n.len() <= 64)?;
-    let addresses: Vec<String> = pairs.iter().filter(|(k, _)| *k == "at").map(|(_, v)| v.clone()).collect();
-    let all_local = addresses.iter().all(|a| is_local_address(a));
-    all_local.then_some(PairLink { code, name, addresses })
+    let addresses = pairs.iter().filter(|(k, _)| *k == "at").map(|(_, v)| v.clone());
+    let addresses = addresses.filter(|a| is_local_address(a)).collect();
+    Some(PairLink { code, name, addresses })
 }
 
 /// "host:port" (or "[v6]:port") with a local host and a real port.
@@ -122,17 +123,17 @@ mod tests {
     #[test]
     fn broken_links_are_refused() {
         let bad = [
-            "https://example.com/?code=123456&name=Mac",            // not ours
-            "myboard://pair?code=12345&name=Mac",                   // five digits
-            "myboard://pair?code=123456",                           // no name
-            "myboard://pair?code=123456&code=654321&name=Mac",      // two codes
-            "myboard://pair?code=123456&name=M%2",                  // broken escape
-            "myboard://pair?code=123456&name=Mac&at=8.8.8.8:47800", // not local
-            "myboard://pair?code=123456&name=Mac&at=192.168.1.20",  // no port
+            "https://example.com/?code=123456&name=Mac",       // not ours
+            "myboard://pair?code=12345&name=Mac",              // five digits
+            "myboard://pair?code=123456",                      // no name
+            "myboard://pair?code=123456&code=654321&name=Mac", // two codes
+            "myboard://pair?code=123456&name=M%2",             // broken escape
         ];
         for s in bad {
             assert_eq!(parse(s), None, "{s}");
         }
+        let outside = parse("myboard://pair?code=123456&name=Mac&at=8.8.8.8:47800&at=192.168.1.20").unwrap();
+        assert!(outside.addresses.is_empty(), "not local, and no port: both dropped, never dialled");
         assert_eq!(parse(&format!("myboard://pair?code=123456&name={}", "a".repeat(600))), None, "too long");
     }
 }
