@@ -47,6 +47,10 @@ struct KeyboardScreen: View {
         }
         .ignoresSafeArea()
         .statusBarHidden()
+        // A swipe up from the bottom edge (typing on the bottom row, or the trackpad) mustn't
+        // close the app: the system asks for a second swipe first, and the home bar hides.
+        .defersSystemGestures(on: .all)
+        .persistentSystemOverlays(.hidden)
         .onHingeChange { _, context in isClosedDuo = context.hinge?.status == .closed }
         .onAppear { model.start() }
         .onDisappear { model.stop() }
