@@ -98,6 +98,14 @@ pub struct Arrangement {
     /// The thumb-arc shape: each half bent round its thumb. `None` is flat.
     #[uniffi(default = None)]
     pub fan: Option<bool>,
+    /// The pointing stick shown or hidden; `None` as the board has it.
+    #[uniffi(default = None)]
+    pub stick: Option<bool>,
+    /// Where the stick was dragged to, points; `None` where the board puts it.
+    #[uniffi(default = None)]
+    pub stick_x: Option<f64>,
+    #[uniffi(default = None)]
+    pub stick_y: Option<f64>,
 }
 
 /// The widest the handles pull the halves apart, in key widths.
@@ -105,19 +113,50 @@ const MAX_GAP: f64 = 6.0;
 
 impl Arrangement {
     /// As the board file has it.
-    const DESIGNED: Arrangement =
-        Arrangement { scale: 1.0, dx: 0.0, dy: 0.0, gap: None, trackpad: None, width: None, fan: None };
+    const DESIGNED: Arrangement = Arrangement {
+        scale: 1.0,
+        dx: 0.0,
+        dy: 0.0,
+        gap: None,
+        trackpad: None,
+        width: None,
+        fan: None,
+        stick: None,
+        stick_x: None,
+        stick_y: None,
+    };
 }
 
 impl From<Arranged> for Arrangement {
     fn from(a: Arranged) -> Arrangement {
-        Arrangement { scale: a.scale, dx: a.dx, dy: a.dy, gap: a.gap, trackpad: a.trackpad, width: a.width, fan: a.fan }
+        Arrangement {
+            scale: a.scale,
+            dx: a.dx,
+            dy: a.dy,
+            gap: a.gap,
+            trackpad: a.trackpad,
+            width: a.width,
+            fan: a.fan,
+            stick: a.stick,
+            stick_x: a.stick_at.map(|p| p.x),
+            stick_y: a.stick_at.map(|p| p.y),
+        }
     }
 }
 
 impl From<Arrangement> for Arranged {
     fn from(a: Arrangement) -> Arranged {
-        Arranged { scale: a.scale, dx: a.dx, dy: a.dy, gap: a.gap, trackpad: a.trackpad, width: a.width, fan: a.fan }
+        Arranged {
+            scale: a.scale,
+            dx: a.dx,
+            dy: a.dy,
+            gap: a.gap,
+            trackpad: a.trackpad,
+            width: a.width,
+            fan: a.fan,
+            stick: a.stick,
+            stick_at: a.stick_x.zip(a.stick_y).map(|(x, y)| Point::new(x, y)),
+        }
     }
 }
 
@@ -727,8 +766,18 @@ mod tests {
         let k = phone();
         let before = k.picture();
         assert!(before.gap.unwrap() < 1e-6, "the sideways board is one seamless block");
-        let split =
-            Arrangement { scale: 0.8, dx: 0.0, dy: 0.0, gap: Some(1.0), trackpad: Some(true), width: None, fan: None };
+        let split = Arrangement {
+            scale: 0.8,
+            dx: 0.0,
+            dy: 0.0,
+            gap: Some(1.0),
+            trackpad: Some(true),
+            width: None,
+            fan: None,
+            stick: None,
+            stick_x: None,
+            stick_y: None,
+        };
         k.set_arrangement(Posture::Slab, Some(split));
         let after = k.picture();
         assert!((after.gap.unwrap() - 1.0).abs() < 1e-6 && after.pitch < before.pitch);

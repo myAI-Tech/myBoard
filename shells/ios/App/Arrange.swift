@@ -25,6 +25,8 @@ enum Arrangements {
         var trackpad: Bool?
         var width: Double?
         var fan: Bool?
+        var stick: Bool?
+        var stickX, stickY: Double?
     }
 
     private static func key(_ p: Posture) -> String { "arrangement.\(p)" }
@@ -32,24 +34,28 @@ enum Arrangements {
     static func load(_ p: Posture) -> Arrangement? {
         guard let data = UserDefaults.standard.data(forKey: key(p)),
               let s = try? JSONDecoder().decode(Saved.self, from: data) else { return nil }
-        return Arrangement(scale: s.scale, dx: s.dx, dy: s.dy, gap: s.gap, trackpad: s.trackpad, width: s.width, fan: s.fan)
+        return Arrangement(scale: s.scale, dx: s.dx, dy: s.dy, gap: s.gap, trackpad: s.trackpad, width: s.width, fan: s.fan,
+                           stick: s.stick, stickX: s.stickX, stickY: s.stickY)
     }
 
     /// `nil` forgets it: the board goes back to how its file has it.
     static func save(_ a: Arrangement?, for p: Posture) {
         guard let a else { return UserDefaults.standard.removeObject(forKey: key(p)) }
-        let s = Saved(scale: a.scale, dx: a.dx, dy: a.dy, gap: a.gap, trackpad: a.trackpad, width: a.width, fan: a.fan)
+        let s = Saved(scale: a.scale, dx: a.dx, dy: a.dy, gap: a.gap, trackpad: a.trackpad, width: a.width, fan: a.fan,
+                      stick: a.stick, stickX: a.stickX, stickY: a.stickY)
         UserDefaults.standard.set(try? JSONEncoder().encode(s), forKey: key(p))
     }
 }
 
 extension Arrangement {
     /// As the board file has it.
-    static let asDesigned = Arrangement(scale: 1, dx: 0, dy: 0, gap: nil, trackpad: nil, width: nil, fan: nil)
+    static let asDesigned = Arrangement(scale: 1, dx: 0, dy: 0, gap: nil, trackpad: nil, width: nil, fan: nil,
+                                       stick: nil, stickX: nil, stickY: nil)
 }
 
 /// Laid over the board while arranging, instead of the touch surface: one finger drags the
-/// board, two fingers pinch it bigger or smaller (and drag it too). Nothing is typed meanwhile.
+/// board (or the stick, if it starts on it), two fingers pinch it bigger or smaller (and drag
+/// it too). Nothing is typed meanwhile.
 ///
 /// UIKit's pan and pinch recognizers, running together: SwiftUI's drag gesture claimed the
 /// first finger and the pinch never started.
@@ -81,6 +87,8 @@ struct ArrangeSurface: UIViewRepresentable {
         private var zoom = 1.0
         /// Gestures still going.
         private var active = 0
+        /// This drag began on the stick: it moves the stick, not the board.
+        private var draggingStick = false
 
         init(model: KeyboardModel) { self.model = model }
 
@@ -89,11 +97,25 @@ struct ArrangeSurface: UIViewRepresentable {
         }
 
         @objc func pan(_ g: UIPanGestureRecognizer) {
+            let at = g.location(in: g.view)
+            if g.state == .began, active == 0, let stick = model.picture.stick?.rect,
+               stick.insetBy(dx: -12, dy: -12).contains(at) {
+                draggingStick = true
+            }
+            if draggingStick {
+                if [.began, .changed].contains(g.state) {
+                    model.arrange(with: { $0.stick = true; $0.stickX = at.x; $0.stickY = at.y })
+                } else {
+                    draggingStick = false
+                }
+                return
+            }
             let t = g.translation(in: g.view)
             follow(g.state) { self.move = CGSize(width: t.x, height: t.y) }
         }
 
         @objc func pinch(_ g: UIPinchGestureRecognizer) {
+            if draggingStick { return }
             follow(g.state) { self.zoom = g.scale }
         }
 
@@ -150,7 +172,8 @@ struct ArrangeOutline: View {
     }
 }
 
-/// The top bar while arranging: split or join, the thumb arc, trackpad areas, reset and done.
+/// The top bar while arranging: split or join, the thumb arc, the stick, trackpad areas, reset
+/// and done.
 struct ArrangeBar: View {
     let model: KeyboardModel
 
@@ -166,6 +189,10 @@ struct ArrangeBar: View {
             Toggle("Thumb arc", isOn: Binding(
                 get: { model.arrangement.fan ?? false },
                 set: { on in model.arrange(with: { $0.fan = on ? true : nil }) }))
+                .fixedSize()
+            Toggle("Stick", isOn: Binding(
+                get: { model.picture.stick != nil },
+                set: { on in model.arrange(with: { $0.stick = on }) }))
                 .fixedSize()
             Toggle("Trackpad areas", isOn: Binding(
                 get: { model.arrangement.trackpad ?? !model.picture.trackpad.isEmpty },

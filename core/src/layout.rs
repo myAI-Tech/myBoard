@@ -140,6 +140,15 @@ const STICK_REACH_MM: f64 = 2.0;
 /// Keys keep this far outside the ring, mm.
 const STICK_CLEAR_MM: f64 = 0.5;
 
+impl Stick {
+    /// A stick at `centre`, its ring `ring` points out, touches counting to `reach`; keys
+    /// keep a little outside the ring.
+    pub fn new(centre: Point, ring: f64, reach: f64) -> Stick {
+        let r = ring + (reach - ring) / 4.0;
+        Stick { centre, ring, reach, clear: Rect::new(centre.x - r, centre.y - r, 2.0 * r, 2.0 * r) }
+    }
+}
+
 /// The stick round `camera`, the cutout, on a screen with `ppm` points per mm.
 fn stick_round(camera: Rect, ppm: f64) -> Stick {
     let ring = camera.width.max(camera.height) / 2.0 + STICK_RING_MM * ppm;
@@ -156,6 +165,10 @@ fn stick_round(camera: Rect, ppm: f64) -> Stick {
 impl Layout {
     /// What is under `p`.
     pub fn zone_at(&self, p: Point) -> Zone {
+        // Inside the ring the stick wins, even over a key it was dragged onto.
+        if self.stick.is_some_and(|s| p.distance(s.centre) <= s.ring) {
+            return Zone::Stick;
+        }
         if let Some(k) = self.keys.iter().find(|k| k.contains(p, 0.0)) {
             return Zone::Key(k.key);
         }
