@@ -15,9 +15,10 @@ use myboard_core::dsl::{Board, Library, Posture as CorePosture, ReserveArea};
 use myboard_core::face;
 use myboard_core::geometry::{Point, Rect, Size};
 use myboard_core::gestures::{self, Gestures};
+use myboard_core::handles::{self, Grab};
 use myboard_core::input::{self, InputState, Mode, Output, Phase, Tuning};
 use myboard_core::keys::{KeyId, Modifiers};
-use myboard_core::layout::{self, Layout};
+use myboard_core::layout::{self, Layout, Zone};
 use myboard_core::rearpad::{self, RearConfig, RearEvent, RearOutput, RearState, Thumbs};
 use myboard_core::theme::{Color, Theme};
 use std::collections::{BTreeSet, HashMap};
@@ -93,6 +94,20 @@ pub struct Arrangement {
     pub trackpad: Option<bool>,
 }
 
+/// The widest the handles pull the halves apart, in key widths.
+const MAX_GAP: f64 = 6.0;
+
+impl Arrangement {
+    /// As the board file has it.
+    const DESIGNED: Arrangement = Arrangement { scale: 1.0, dx: 0.0, dy: 0.0, gap: None, trackpad: None };
+}
+
+impl From<Arranged> for Arrangement {
+    fn from(a: Arranged) -> Arrangement {
+        Arrangement { scale: a.scale, dx: a.dx, dy: a.dy, gap: a.gap, trackpad: a.trackpad }
+    }
+}
+
 impl From<Arrangement> for Arranged {
     fn from(a: Arrangement) -> Arranged {
         Arranged { scale: a.scale, dx: a.dx, dy: a.dy, gap: a.gap, trackpad: a.trackpad }
@@ -163,6 +178,8 @@ pub struct Picture {
     pub bar: Frame,
     pub trackpad: Vec<Frame>,
     pub hinge: Option<Frame>,
+    /// Two keys are being used as handles (G+H or 1+0): outline the board.
+    pub handles: bool,
     /// Key widths between the halves; `None` for a board in one block (nothing to split).
     pub gap: Option<f64>,
     /// The surface is a trackpad right now: dim the keys.
@@ -186,6 +203,8 @@ pub struct Reaction {
     pub haptic: bool,
     /// The picture changed: call `picture()` and redraw.
     pub redraw: bool,
+    /// The handles changed the arrangement: save `arrangement(posture())`.
+    pub arranged: bool,
 }
 
 /// The few things the picture depends on. Comparing them before and after a touch says
@@ -228,6 +247,16 @@ struct State {
     thumbs: Thumbs,
     /// The person's arrangement for each posture; missing means as the board file has it.
     arranged: HashMap<Posture, Arrangement>,
+    /// Two keys turned into handles (`handles.rs`), while their fingers are down.
+    grab: Option<Grabbed>,
+}
+
+/// The handles being dragged: where they began, the two touches and where they are now.
+#[derive(Debug, Clone, Copy)]
+struct Grabbed {
+    grab: Grab,
+    ids: (u32, u32),
+    now: (Point, Point),
 }
 
 impl State {
@@ -324,6 +353,7 @@ impl State {
                 bar: empty,
                 trackpad: vec![],
                 hinge: None,
+                handles: false,
                 gap: None,
                 trackpad_mode: false,
             };
@@ -358,9 +388,68 @@ impl State {
             bar: self.bar_frame(board),
             trackpad: l.trackpad.iter().copied().map(Frame::from).collect(),
             hinge: l.hinge.map(Frame::from),
+            handles: self.grab.is_some(),
             gap: arrange::halves_gap(l),
             trackpad_mode: self.input.mode() == Mode::Trackpad,
         }
+    }
+
+    /// Two handle keys held still long enough: let them go (the key-ups go out) and start
+    /// dragging. Only while typing, and one grab at a time.
+    fn take_handles(&mut self, time: f64) -> Reaction {
+        if self.grab.is_some() || self.input.mode() != Mode::Keyboard {
+            return Reaction::default();
+        }
+        let Some(l) = &self.layout else { return Reaction::default() };
+        let held = self.input.held_keys();
+        let Some((handle, left, right)) = handles::pair_held(&held, time) else { return Reaction::default() };
+        let at = |id| held.iter().find(|h| h.id == id).map_or(Point::default(), |h| h.last);
+        let from = self.arranged.get(&self.posture).copied().unwrap_or(Arrangement::DESIGNED);
+        let grab = Grab {
+            handle,
+            left: at(left),
+            right: at(right),
+            from: Arrangement { gap: from.gap.or(arrange::halves_gap(l)), ..from }.into(),
+            pitch: l.pitch,
+            board_height: l.board.height,
+        };
+        let mut r = [left, right].into_iter().fold(Reaction::default(), |mut r, id| {
+            let cancel = input::Event::Touch { id, phase: Phase::Cancelled, at: at(id), time, zone: Zone::Chrome };
+            r.send.extend(self.front(cancel).send);
+            r
+        });
+        self.grab = Some(Grabbed { grab, ids: (left, right), now: (at(left), at(right)) });
+        r.haptic = true;
+        r.redraw = true;
+        r
+    }
+
+    /// A touch on a handle: rearrange as it moves; lifting either finger ends the drag.
+    /// `None` when the touch isn't a handle.
+    fn handle_touch(&mut self, id: u32, phase: TouchPhase, at: Point) -> Option<Reaction> {
+        let mut g = self.grab?;
+        if id != g.ids.0 && id != g.ids.1 {
+            return None;
+        }
+        if matches!(phase, TouchPhase::Ended | TouchPhase::Cancelled) {
+            self.grab = None;
+            return Some(Reaction { redraw: true, ..Reaction::default() });
+        }
+        if id == g.ids.0 {
+            g.now.0 = at
+        } else {
+            g.now.1 = at
+        }
+        self.grab = Some(g);
+        let a = handles::drag(&g.grab, g.now.0, g.now.1);
+        let a = Arrangement {
+            scale: a.scale.clamp(arrange::MIN_SCALE, 1.0),
+            gap: a.gap.map(|gap| gap.min(MAX_GAP)),
+            ..Arrangement::from(a)
+        };
+        self.arranged.insert(self.posture, a);
+        self.relayout();
+        Some(Reaction { redraw: true, arranged: true, ..Reaction::default() })
     }
 
     /// The top bar: the board's `bar` strip along the top edge.
@@ -402,6 +491,7 @@ impl Keyboard {
             rear: None,
             thumbs: Thumbs::default(),
             arranged: HashMap::new(),
+            grab: None,
         };
         Arc::new(Keyboard { state: Mutex::new(state) })
     }
@@ -456,6 +546,12 @@ impl Keyboard {
         s.relayout();
     }
 
+    /// How the board for `posture` is arranged now (`None`: as the board file has it). Read
+    /// it to save after a reaction says `arranged`.
+    pub fn arrangement(&self, posture: Posture) -> Option<Arrangement> {
+        self.state.lock().unwrap().arranged.get(&posture).copied()
+    }
+
     pub fn posture(&self) -> Posture {
         self.state.lock().unwrap().posture
     }
@@ -469,6 +565,9 @@ impl Keyboard {
     pub fn touch(&self, id: u32, phase: TouchPhase, x: f64, y: f64, time: f64) -> Reaction {
         let mut s = self.state.lock().unwrap();
         let at = Point::new(x, y);
+        if let Some(r) = s.handle_touch(id, phase, at) {
+            return r;
+        }
         let Some(zone) = s.layout.as_ref().map(|l| l.zone_at(at)) else { return Reaction::default() };
         s.front(input::Event::Touch { id, phase: phase.into(), at, time, zone })
     }
@@ -476,12 +575,14 @@ impl Keyboard {
     /// Once a frame: key repeat, the trackpad's idle revert, resting fingers on the back.
     pub fn tick(&self, time: f64) -> Reaction {
         let mut s = self.state.lock().unwrap();
+        let grabbed = s.take_handles(time);
         let front = s.front(input::Event::Tick(time));
         let back = s.back(RearEvent::Tick(time));
         Reaction {
-            send: [front.send, back.send].concat(),
-            haptic: front.haptic || back.haptic,
-            redraw: front.redraw || back.redraw,
+            send: [grabbed.send, front.send, back.send].concat(),
+            haptic: grabbed.haptic || front.haptic || back.haptic,
+            redraw: grabbed.redraw || front.redraw || back.redraw,
+            arranged: false,
         }
     }
 
@@ -613,6 +714,29 @@ mod tests {
         assert!(after.caps.iter().all(|c| c.frame.y >= after.bar.height), "still below the bar");
         k.set_arrangement(Posture::Slab, None);
         assert_eq!(k.picture(), before);
+    }
+
+    #[test]
+    fn holding_g_and_h_then_pulling_apart_splits_the_board() {
+        let k = phone();
+        let at = |legend: &str| centre(&k.picture().caps.iter().find(|c| c.legend == legend).unwrap().frame);
+        let ((gx, gy), (hx, hy)) = (at("g"), at("h"));
+        k.touch(1, TouchPhase::Began, gx, gy, 0.0);
+        k.touch(2, TouchPhase::Began, hx, hy, 0.02);
+        assert!(!k.tick(0.2).redraw, "not yet: two keys overlapping in typing aren't handles");
+        let grabbed = k.tick(0.5);
+        assert!(grabbed.redraw && grabbed.haptic && k.picture().handles);
+        assert!(grabbed.send.iter().all(|e| matches!(e, Event::Key { down: false, .. })), "both keys let go");
+        let pitch = k.picture().pitch;
+        k.touch(1, TouchPhase::Moved, gx - pitch, gy, 0.6);
+        let pulled = k.touch(2, TouchPhase::Moved, hx + pitch, hy, 0.6);
+        assert!(pulled.arranged && pulled.send.is_empty(), "handles type nothing");
+        let gap = k.picture().gap.unwrap();
+        assert!(gap > 1.5, "pulled two key widths apart, gap {gap}");
+        k.touch(1, TouchPhase::Ended, gx - pitch, gy, 0.7);
+        assert!(!k.picture().handles);
+        let saved = k.arrangement(Posture::Slab).unwrap().gap.unwrap();
+        assert!((saved - gap).abs() < 1e-6, "kept for saving");
     }
 
     #[test]

@@ -35,6 +35,8 @@ struct KeyboardScreen: View {
                     ArrangeOutline(model: model)
                     ArrangeSurface(model: model)
                 } else {
+                    // Outlined while G+H or 1+0 are held as handles (handles.rs).
+                    if model.picture.handles { ArrangeOutline(model: model) }
                     TouchSurface(model: model)
                 }
                 topBar

@@ -222,6 +222,19 @@ impl InputState {
         })
     }
 
+    /// Keys held right now, with their touches (for `handles::pair_held`).
+    pub fn held_keys(&self) -> Vec<crate::handles::Held> {
+        self.fingers
+            .iter()
+            .filter_map(|(&id, f)| match *f {
+                Finger::Key { key, down_at, start, last, .. } => {
+                    Some(crate::handles::Held { id, key, down_at, start, last })
+                }
+                _ => None,
+            })
+            .collect()
+    }
+
     /// Keys held, for drawing them pressed.
     pub fn pressed(&self) -> BTreeSet<KeyId> {
         self.fingers

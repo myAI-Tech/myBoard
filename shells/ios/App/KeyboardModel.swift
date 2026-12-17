@@ -138,5 +138,10 @@ final class KeyboardModel {
         r.send.forEach(connection.send)
         if r.haptic { haptic.impactOccurred(intensity: 0.6) }
         if r.redraw { picture = keyboard.picture() }
+        // The G+H or 1+0 handles moved the board: keep it.
+        if r.arranged {
+            let p = keyboard.posture()
+            Arrangements.save(keyboard.arrangement(posture: p), for: p)
+        }
     }
 }
