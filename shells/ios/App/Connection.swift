@@ -48,6 +48,13 @@ final class Connection {
     private(set) var roundTripMS: Double?
     /// Paused: nothing is sent at all (the link stays up).
     var paused = false
+    /// A pairing link that arrived from outside the app (the system camera, a tapped link):
+    /// the pairing sheet opens filled in, and you still tap Pair.
+    var offered: PairLink?
+    /// Computers this phone has a key for, by name.
+    var paired: [String] { Keychain.computers() }
+    /// The computer connected (or connecting) now.
+    var currentName: String? { current?.name }
 
     @ObservationIgnored private var browser: NWBrowser?
     @ObservationIgnored private var socket: NWConnection?
@@ -122,9 +129,19 @@ final class Connection {
         open(computer) { link in try link.startPairing(code: code, phoneName: UIDevice.current.name) }
     }
 
+    /// Switch to another paired computer.
+    func connect(named name: String) {
+        guard let c = computers.first(where: { $0.name == name }) else {
+            status = .failed("\(name) isn't on this network right now.")
+            return
+        }
+        connect(c)
+    }
+
     /// The fallback for networks that block Bonjour: "192.168.1.20:47800", as the computer
-    /// shows it. Only local addresses are allowed.
-    func pair(address: String, code: String) {
+    /// shows it. Only local addresses are allowed. `name`: what to keep the key under (the
+    /// computer's Bonjour name, from a scanned link); the address itself otherwise.
+    func pair(address: String, code: String, name: String? = nil) {
         let parts = address.trimmingCharacters(in: .whitespaces).split(separator: ":")
         guard parts.count == 2, let port = NWEndpoint.Port(String(parts[1])) else {
             status = .failed("Type the address as the computer shows it, like 192.168.1.20:47800.")
@@ -135,7 +152,7 @@ final class Connection {
             status = .failed("That address isn't on your local network.")
             return
         }
-        pair(Computer(name: host, endpoint: .hostPort(host: .init(host), port: port)), code: code)
+        pair(Computer(name: name ?? host, endpoint: .hostPort(host: .init(host), port: port)), code: code)
     }
 
     func disconnect() {

@@ -33,6 +33,18 @@ enum Keychain {
         SecItemAdd(q as CFDictionary, nil)
     }
 
+    /// Every computer with a kept key, by name.
+    static func computers() -> [String] {
+        let q: [String: Any] = [kSecClass as String: kSecClassGenericPassword,
+                                kSecAttrService as String: service,
+                                kSecReturnAttributes as String: true,
+                                kSecMatchLimit as String: kSecMatchLimitAll]
+        var out: CFTypeRef?
+        guard SecItemCopyMatching(q as CFDictionary, &out) == errSecSuccess,
+              let items = out as? [[String: Any]] else { return [] }
+        return items.compactMap { $0[kSecAttrAccount as String] as? String }.sorted()
+    }
+
     static func forget(_ computer: String) {
         SecItemDelete(query(computer) as CFDictionary)
     }

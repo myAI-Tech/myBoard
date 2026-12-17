@@ -64,12 +64,12 @@ dock, and give the Mac host a menu-bar icon.
 On a Mac with Xcode, Homebrew and Rust (via rustup):
 
 ```bash
-cargo run -p myboard-mac      # the Mac side: prints a pairing code
+./shells/macos/setup.sh       # the Mac side, as a menu-bar app (or: cargo run -p myboard-mac)
 ./shells/ios/setup.sh         # builds the core for iOS and opens the app in Xcode
 ```
 
-Then run the **myBoard** scheme on your iPhone, tap the status at the top left and type the
-code. Details: [shells/ios/README.md](shells/ios/README.md) and
+Then run the **myBoard** scheme on your iPhone, tap the status at the top left, and scan the
+QR code the Mac shows (or type its 6-digit code). Details: [shells/ios/README.md](shells/ios/README.md) and
 [hosts/macos/README.md](hosts/macos/README.md).
 
 ## Building and testing

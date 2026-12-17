@@ -11,6 +11,8 @@ publish = false
 getrandom = "0.4"     # the OS's secure random numbers: pairing codes and SPAKE2
 if-addrs = "0.16"    # this computer's own addresses, for the local-network check
 myboard-core = { path = "../../core" }
+qrcode = { version = "0.14", default-features = false }   # the pairing QR code, drawn in text
 
 [target.'cfg(target_os = "macos")'.dependencies]
 core-graphics = { version = "0.25", features = ["highsierra"] }   # CGEvent: posting keys, clicks, scrolls
+core-foundation = "0.10"                                          # this Mac's name, as a CFString

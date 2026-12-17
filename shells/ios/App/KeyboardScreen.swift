@@ -55,6 +55,8 @@ struct KeyboardScreen: View {
             BackCamera.shared.turnOff()
         }
         .sheet(isPresented: $showPairing) { PairSheet(connection: model.connection) }
+        // A pairing link from outside the app opens the sheet, filled in.
+        .onChange(of: model.connection.offered) { if model.connection.offered != nil { showPairing = true } }
         .fullScreenCover(isPresented: $showBackPad) { BackPadTest(model: model) }
         .overlay { if model.connection.status == .localNetworkDenied { localNetworkOff } }
     }

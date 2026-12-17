@@ -1,8 +1,8 @@
 # myBoard for Mac
 
-The computer side: waits on your local network for your phone, pairs with a 6-digit code the
-first time, then types and points for it. A small Rust program on the shared core; it runs
-in Terminal for now (a menu-bar icon comes next).
+The computer side: waits on your local network for your phone, pairs the first time (scan the
+QR code, or type the 6-digit code), then types and points for it. A small Rust program on the
+shared core. Run it in Terminal, or inside the menu-bar app ([`shells/macos`](../../shells/macos/)).
 
 ## Run it
 
@@ -10,8 +10,8 @@ in Terminal for now (a menu-bar icon comes next).
 cargo run -p myboard-mac            # from the repo root
 ```
 
-It prints whether it **can type**, its address, and (the first time) a **pairing code** to type
-on your phone. Leave it running; stop it with Ctrl-C.
+It prints whether it **can type**, its address, and (the first time) a **pairing QR code** to
+scan with your phone, with the 6-digit code under it. Leave it running; stop it with Ctrl-C.
 
 ```bash
 cargo run -p myboard-mac -- pair    # show a code to pair another phone

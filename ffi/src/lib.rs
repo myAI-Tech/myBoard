@@ -13,6 +13,7 @@
 //! | `Link`       | one connection to a computer: events in, bytes for the socket out   |
 //! | `Event`      | one thing to send: a key, pointer move, click, scroll or swipe      |
 //! | `isLocalAddress`, `isPairingCode` | small checks the app makes before dialling |
+//! | `readPairLink` | reads the computer's QR code                                       |
 //!
 //! ## Why objects with a lock inside
 //!
@@ -123,6 +124,26 @@ pub fn is_local_address(address: String, own_addresses: Vec<String>) -> bool {
 #[uniffi::export]
 pub fn is_pairing_code(text: String) -> bool {
     myboard_core::pairing::PairingCode::parse(text.trim()).is_some()
+}
+
+/// A scanned pairing link (the computer's QR code): the code, the computer's name, and local
+/// addresses to try if Bonjour can't find it.
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct PairLink {
+    pub code: String,
+    pub name: String,
+    pub addresses: Vec<String>,
+}
+
+/// Reads a scanned pairing link (`myboard://pair?...`, see `core/src/pairlink.rs`). `None`
+/// for anything else, so a random QR code does nothing.
+#[uniffi::export]
+pub fn read_pair_link(text: String) -> Option<PairLink> {
+    myboard_core::pairlink::parse(text.trim()).map(|p| PairLink {
+        code: p.code.digits(),
+        name: p.name,
+        addresses: p.addresses,
+    })
 }
 
 #[cfg(test)]

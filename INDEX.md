@@ -32,6 +32,7 @@ bytes, and ask the core what to do.
 | [`core/tests/`](core/tests/) | tests that use the core from outside: every board can type all of ASCII, layout snapshots, exact protocol bytes, whole connections | [`session.rs`](core/tests/session.rs) |
 | [`ffi/`](ffi/) | `myboard-ffi`, the bridge that lets Swift (and later Kotlin) call the core, made with UniFFI | [`ffi/src/lib.rs`](ffi/src/lib.rs) |
 | [`shells/ios/`](shells/ios/) | the iPhone / iPad / Duo app (SwiftUI). Open it in Xcode with `./shells/ios/setup.sh` | [`shells/ios/README.md`](shells/ios/README.md) |
+| [`shells/macos/`](shells/macos/) | the Mac menu-bar app: runs the host, shows the pairing QR code. Open it in Xcode with `./shells/macos/setup.sh` | [`shells/macos/README.md`](shells/macos/README.md) |
 | [`hosts/macos/`](hosts/macos/) | `myboard-mac`, the Mac side. Run it with `cargo run -p myboard-mac` | [`hosts/macos/README.md`](hosts/macos/README.md) |
 | [`style/`](style/) | the shared look as plain files: `boards/*.toml` (layouts), `themes/default.toml` (colours, sizes, feel), `gestures.toml` (two-handed gestures) | [`docs/DSL.md`](docs/DSL.md) |
 | [`docs/`](docs/) | how things work and why (see below) | [`HOW_IT_STAYS_PRIVATE.md`](docs/HOW_IT_STAYS_PRIVATE.md) |
@@ -59,6 +60,7 @@ built for iOS and its Swift API), `shells/ios/myBoard.xcodeproj` (from `project.
 | `gestures` | what each two-handed spread does (from `style/gestures.toml`) |
 | `protocol` | the wire format: each message as bytes |
 | `pairing` | the 6-digit code -> a strong shared key (SPAKE2) |
+| `pairlink` | the link in the computer's pairing QR code |
 | `channel` | the encrypted link on that key (Noise handshake, sealed frames) |
 | `session` | one whole connection, phone side and computer side, in order |
 | `privacy` | local-network check, log redaction, what may arrive unencrypted |

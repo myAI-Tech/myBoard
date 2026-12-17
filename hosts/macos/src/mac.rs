@@ -130,19 +130,21 @@ unsafe extern "C" {
     ) -> i32;
 }
 
-/// Announces `_myboard._tcp` on `port`, in the `local.` domain only, under this Mac's name.
+/// Announces `_myboard._tcp` on `port`, in the `local.` domain only, under `name` (this Mac's
+/// name: the same name goes in the pairing QR code, so the phone finds it by that name).
 /// The announcement lasts as long as this program runs.
-pub fn advertise(port: u16) -> Result<(), i32> {
+pub fn advertise(name: &str, port: u16) -> Result<(), i32> {
     let regtype = CString::new(crate::SERVICE_TYPE).expect("no NUL in the service type");
     let domain = CString::new("local.").expect("no NUL");
+    let name = CString::new(name.replace('\0', "")).expect("NULs removed");
     let mut handle: DnsServiceRef = std::ptr::null_mut();
-    // A null name means "use the computer's name"; a null callback is allowed.
+    // A null callback is allowed.
     let err = unsafe {
         DNSServiceRegister(
             &mut handle,
             0,
             0,
-            std::ptr::null(),
+            name.as_ptr(),
             regtype.as_ptr(),
             domain.as_ptr(),
             std::ptr::null(),
@@ -154,4 +156,24 @@ pub fn advertise(port: u16) -> Result<(), i32> {
         )
     };
     if err == 0 { Ok(()) } else { Err(err) }
+}
+
+// --- This Mac's name -------------------------------------------------------------------------
+
+#[link(name = "SystemConfiguration", kind = "framework")]
+unsafe extern "C" {
+    /// The name in System Settings > General > Sharing ("Sean's MacBook Air").
+    fn SCDynamicStoreCopyComputerName(store: *const c_void, encoding: *mut u32)
+    -> core_foundation::string::CFStringRef;
+}
+
+/// This Mac's name, as people see it (and as Bonjour announces it).
+pub fn computer_name() -> String {
+    use core_foundation::base::TCFType;
+    let name = unsafe { SCDynamicStoreCopyComputerName(std::ptr::null(), std::ptr::null_mut()) };
+    if name.is_null() {
+        return "Mac".into();
+    }
+    // "Copy" in the name: we own it, and the wrapper releases it.
+    unsafe { core_foundation::string::CFString::wrap_under_create_rule(name) }.to_string()
 }

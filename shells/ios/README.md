@@ -56,7 +56,8 @@ real phone for typing and pointing.
 | `App/TouchSurface.swift` | a multi-touch view that hands every finger to the core |
 | `App/KeyboardModel.swift` | holds the core's `Keyboard`; touch -> core -> events -> connection |
 | `App/Connection.swift` | Bonjour and the socket; hands bytes to the core's `Link` |
-| `App/PairSheet.swift` | type the code from your computer |
+| `App/PairSheet.swift` | pair (scan the QR code or type the code), and switch between paired computers |
+| `App/Scanner.swift` | scans the computer's pairing QR code (VisionKit, on the phone) |
 | `App/Device.swift` | posture (which board), screen density, this phone's addresses |
 | `App/Keychain.swift` | keeps each computer's paired key, on this device only |
 | `App/BackPad.swift` | the back trackpad: the practice pad and the outer-screen routing |
