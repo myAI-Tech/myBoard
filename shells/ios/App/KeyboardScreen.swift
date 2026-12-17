@@ -84,8 +84,10 @@ struct KeyboardScreen: View {
             .opacity(pic.trackpadMode ? look.dimmedLayer : 1)
             .animation(.easeOut(duration: 0.15), value: pic.trackpadMode)
         }
-        // Drawn as one image: many soft shadows stay cheap when a key redraws.
-        .drawingGroup()
+        // The whole screen, so nothing placed by offset falls outside it. (Without this the
+        // stack is only as big as its largest child, and anything drawn into an image of it,
+        // as `.drawingGroup()` does, is cut off there: the keys were cut off halfway.)
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
         .allowsHitTesting(false)
     }
 
@@ -98,6 +100,9 @@ struct KeyboardScreen: View {
         // Plain buttons: the system glass style drew overlapping grey circles here.
         .buttonStyle(.plain)
         .font(.callout)
+        // One line each: on a narrow screen words shrink a little rather than wrap.
+        .lineLimit(1)
+        .minimumScaleFactor(0.7)
         .foregroundStyle(Color(model.look.legend))
         .padding(.horizontal, 16 + max(Self.sideInsets.left, Self.sideInsets.right))
         .place(model.picture.bar.rect)
