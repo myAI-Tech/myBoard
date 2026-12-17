@@ -31,6 +31,7 @@ enum Keychain {
         q[kSecValueData as String] = key
         q[kSecAttrAccessible as String] = kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly
         SecItemAdd(q as CFDictionary, nil)
+        shareNames()
     }
 
     /// Every computer with a kept key, by name.
@@ -47,5 +48,13 @@ enum Keychain {
 
     static func forget(_ computer: String) {
         SecItemDelete(query(computer) as CFDictionary)
+        if Shared.defaultComputer == computer { Shared.defaultComputer = nil }
+        shareNames()
+    }
+
+    /// Tells the widgets which computers are paired: names only, never keys (Shared.swift).
+    static func shareNames() {
+        Shared.computers = computers()
+        WidgetReload.all()
     }
 }

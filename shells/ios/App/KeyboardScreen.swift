@@ -51,6 +51,10 @@ struct KeyboardScreen: View {
         .onAppear { model.start() }
         .onDisappear { model.stop() }
         // Leaving the app turns the camera off; coming back doesn't turn it on by itself.
+        // Back in front: the switcher widget may have picked another computer.
+        .onReceive(NotificationCenter.default.publisher(for: UIApplication.didBecomeActiveNotification)) { _ in
+            model.connection.useDefault()
+        }
         .onReceive(NotificationCenter.default.publisher(for: UIApplication.didEnterBackgroundNotification)) { _ in
             BackCamera.shared.turnOff()
         }

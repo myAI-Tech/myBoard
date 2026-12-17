@@ -8,6 +8,8 @@
 //   Connection.swift      finds your computer (Bonjour) and moves bytes over the socket
 //   PairSheet.swift       pair (scan the QR code or type the code) and switch computers
 //   Scanner.swift         scans the computer's pairing QR code (VisionKit, on the phone)
+//   Shared.swift          what the widgets share with the app: computer names, the default
+//   Widgets/ (own target) the switcher and trackpad widgets
 //   BackPad.swift         the back trackpad test: a practice pad, and what iOS reports
 //   BackCamera.swift      the Duo's outer screen as the trackpad (iOS lends it with the camera on)
 //   Device.swift          small facts about this device: posture, density, own addresses
@@ -30,7 +32,14 @@ struct MyBoardApp: App {
                 // A myboard://pair link (the system camera scanned the computer's QR code):
                 // open the pairing sheet filled in. Pairing still waits for a tap on Pair.
                 .onOpenURL { url in
-                    if let link = readPairLink(text: url.absoluteString) { KeyboardModel.shared.connection.offered = link }
+                    let model = KeyboardModel.shared
+                    if let link = readPairLink(text: url.absoluteString) {
+                        model.connection.offered = link
+                    } else if let (name, trackpad) = Shared.readConnectLink(url) {
+                        // From a widget: connect (only ever to a paired computer), maybe as trackpad.
+                        model.connection.useDefault(name)
+                        if trackpad { model.chooseTrackpad(true) }
+                    }
                 }
         }
     }

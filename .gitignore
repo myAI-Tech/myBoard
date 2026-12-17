@@ -7,6 +7,9 @@ build/
 shells/ios/*.xcodeproj/
 shells/ios/Generated/
 shells/ios/App/Info.plist
+shells/ios/App/myBoard.entitlements
+shells/ios/Widgets/Info.plist
+shells/ios/Widgets/MyBoardWidgets.entitlements
 # The Mac menu-bar app's generated project and Info.plist (from project.yml).
 shells/macos/*.xcodeproj/
 shells/macos/App/Info.plist
