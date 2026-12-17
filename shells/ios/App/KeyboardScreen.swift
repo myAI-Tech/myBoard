@@ -84,10 +84,7 @@ struct KeyboardScreen: View {
             .opacity(pic.trackpadMode ? look.dimmedLayer : 1)
             .animation(.easeOut(duration: 0.15), value: pic.trackpadMode)
         }
-        // The whole screen, so nothing placed by offset falls outside it. (Without this the
-        // stack is only as big as its largest child, and anything drawn into an image of it,
-        // as `.drawingGroup()` does, is cut off there: the keys were cut off halfway.)
-        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+        .frame(maxWidth: .infinity, maxHeight: .infinity) // the whole screen (see `place`)
         .allowsHitTesting(false)
     }
 
@@ -204,8 +201,13 @@ extension Frame {
 }
 
 private extension View {
-    /// Sizes a view to `r` and moves it there (the core gives every frame in screen points).
+    /// Sizes a view to `r` and puts it there (the core gives every frame in screen points).
+    ///
+    /// `position`, not `offset`: a positioned view takes up its whole container, so the board's
+    /// stack is as big as the screen and nothing in it is cut off. With `offset` the stack was
+    /// only as big as its largest piece (once the plate under the keys went, the trackpad
+    /// area), and keys below that were clipped away.
     func place(_ r: CGRect) -> some View {
-        frame(width: max(0, r.width), height: max(0, r.height)).offset(x: r.minX, y: r.minY)
+        frame(width: max(0, r.width), height: max(0, r.height)).position(x: r.midX, y: r.midY)
     }
 }
