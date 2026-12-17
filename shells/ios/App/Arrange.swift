@@ -25,6 +25,7 @@ enum Arrangements {
         var trackpad: Bool?
         var width: Double?
         var fan: Bool?
+        var joinSpace: Bool?
         var stick: Bool?
         var stickX, stickY: Double?
     }
@@ -34,14 +35,14 @@ enum Arrangements {
     static func load(_ p: Posture) -> Arrangement? {
         guard let data = UserDefaults.standard.data(forKey: key(p)),
               let s = try? JSONDecoder().decode(Saved.self, from: data) else { return nil }
-        return Arrangement(scale: s.scale, dx: s.dx, dy: s.dy, gap: s.gap, trackpad: s.trackpad, width: s.width, fan: s.fan,
+        return Arrangement(scale: s.scale, dx: s.dx, dy: s.dy, gap: s.gap, trackpad: s.trackpad, width: s.width, fan: s.fan, joinSpace: s.joinSpace,
                            stick: s.stick, stickX: s.stickX, stickY: s.stickY)
     }
 
     /// `nil` forgets it: the board goes back to how its file has it.
     static func save(_ a: Arrangement?, for p: Posture) {
         guard let a else { return UserDefaults.standard.removeObject(forKey: key(p)) }
-        let s = Saved(scale: a.scale, dx: a.dx, dy: a.dy, gap: a.gap, trackpad: a.trackpad, width: a.width, fan: a.fan,
+        let s = Saved(scale: a.scale, dx: a.dx, dy: a.dy, gap: a.gap, trackpad: a.trackpad, width: a.width, fan: a.fan, joinSpace: a.joinSpace,
                       stick: a.stick, stickX: a.stickX, stickY: a.stickY)
         UserDefaults.standard.set(try? JSONEncoder().encode(s), forKey: key(p))
     }
@@ -49,7 +50,7 @@ enum Arrangements {
 
 extension Arrangement {
     /// As the board file has it.
-    static let asDesigned = Arrangement(scale: 1, dx: 0, dy: 0, gap: nil, trackpad: nil, width: nil, fan: nil,
+    static let asDesigned = Arrangement(scale: 1, dx: 0, dy: 0, gap: nil, trackpad: nil, width: nil, fan: nil, joinSpace: nil,
                                        stick: nil, stickX: nil, stickY: nil)
 }
 
@@ -199,6 +200,13 @@ struct ArrangeBar: View {
                 Toggle("Thumb arc", isOn: Binding(
                     get: { model.arrangement.fan ?? false },
                     set: { on in model.arrange(with: { $0.fan = on ? true : nil }) }))
+                // With the arc, one space bar along the bottom, or one under each thumb. (Across
+                // the open Duo's hinge it's always one each.)
+                if model.arrangement.fan == true {
+                    Toggle("One space bar", isOn: Binding(
+                        get: { model.arrangement.joinSpace ?? false },
+                        set: { on in model.arrange(with: { $0.joinSpace = on ? true : nil }) }))
+                }
                 Toggle("Pointing stick", isOn: Binding(
                     get: { model.picture.stick != nil },
                     set: { on in model.arrange(with: { $0.stick = on }) }))

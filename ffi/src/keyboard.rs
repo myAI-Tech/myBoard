@@ -99,6 +99,9 @@ pub struct Arrangement {
     /// The thumb-arc shape: each half bent round its thumb. `None` is flat.
     #[uniffi(default = None)]
     pub fan: Option<bool>,
+    /// With the thumb arc, one space bar joining the halves (not across a hinge).
+    #[uniffi(default = None)]
+    pub join_space: Option<bool>,
     /// The pointing stick shown or hidden; `None` as the board has it.
     #[uniffi(default = None)]
     pub stick: Option<bool>,
@@ -123,6 +126,7 @@ impl Arrangement {
         trackpad: None,
         width: None,
         fan: None,
+        join_space: None,
         stick: None,
         stick_x: None,
         stick_y: None,
@@ -139,6 +143,7 @@ impl From<Arranged> for Arrangement {
             trackpad: a.trackpad,
             width: a.width,
             fan: a.fan,
+            join_space: a.join_space,
             stick: a.stick,
             stick_x: a.stick_at.map(|p| p.x),
             stick_y: a.stick_at.map(|p| p.y),
@@ -156,6 +161,7 @@ impl From<Arrangement> for Arranged {
             trackpad: a.trackpad,
             width: a.width,
             fan: a.fan,
+            join_space: a.join_space,
             stick: a.stick,
             stick_at: a.stick_x.zip(a.stick_y).map(|(x, y)| Point::new(x, y)),
         }
@@ -783,6 +789,7 @@ mod tests {
             trackpad: Some(true),
             width: None,
             fan: None,
+            join_space: None,
             stick: None,
             stick_x: None,
             stick_y: None,
