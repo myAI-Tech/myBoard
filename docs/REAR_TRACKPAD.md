@@ -164,8 +164,9 @@ These live in the host agents (not built yet). Each should be changeable in the 
 
 - **Camera permission.** The camera powers two things: back touch and back gestures (this
   mode), and QR-code pairing. The app's Info.plist needs `NSCameraUsageDescription`, for
-  example: *"myBoard uses the camera to sense touches on the back of your device for the rear
-  trackpad, and to scan the pairing code on your computer. Nothing is recorded, stored or sent."*
+  as now in `shells/ios/project.yml`: the camera doesn't sense the touches itself; iOS lends
+  the outer screen (and its touches) only while the camera runs. The review note is in
+  [`docs/APP_REVIEW.md`](APP_REVIEW.md).
 - **App Store review note.** Say plainly that the camera is used only while the rear trackpad
   is on or a pairing code is being scanned, at the lowest resolution and frame rate, with no
   frames recorded, stored or sent; and that back touch and back gestures are **Pro** (paid)

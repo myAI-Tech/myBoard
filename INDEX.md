@@ -69,6 +69,7 @@ built for iOS and its Swift API), `shells/ios/myBoard.xcodeproj` (from `project.
 | [`docs/HOW_IT_STAYS_PRIVATE.md`](docs/HOW_IT_STAYS_PRIVATE.md) | pairing, encryption and the wire format, in plain words |
 | [`docs/PRIVACY.md`](docs/PRIVACY.md) | each privacy promise, the code that keeps it and the test that checks it |
 | [`docs/DSL.md`](docs/DSL.md) | the board and theme file formats |
+| [`docs/APP_REVIEW.md`](docs/APP_REVIEW.md) | the App Store review note: why a keyboard uses the camera, where Pro features are |
 | [`docs/REAR_TRACKPAD.md`](docs/REAR_TRACKPAD.md) | the open Duo's back screen as a trackpad, and two-handed gestures |
 | [`docs/DEVICE_NOTES.md`](docs/DEVICE_NOTES.md) | what real hardware taught us (read before touching the apps) |
 | [`docs/BRIDGE.md`](docs/BRIDGE.md) | the optional USB dongle, and shipping the Mac app |

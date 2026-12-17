@@ -57,7 +57,7 @@ targets:
           - _myboard._tcp
         # Only for the back trackpad, and only when you switch it on: iOS lends apps the Duo's
         # outer screen while their camera is running (see App/BackCamera.swift).
-        NSCameraUsageDescription: On an open iPhone Duo, iOS only lends apps the outer screen while their camera is running. myBoard turns the camera on only when you use the outer screen as a trackpad, shows a small live preview, and records, saves and sends nothing.
+        NSCameraUsageDescription: myBoard uses the camera for two things: the rear trackpad on an open iPhone Duo (iOS lends an app the outer screen only while its camera is running) and scanning the pairing code on your computer. It runs at the lowest resolution and frame rate, shows a live preview the whole time, and records, saves and sends nothing.
         UIApplicationSceneManifest:
           UIApplicationSupportsMultipleScenes: false
         UISupportedInterfaceOrientations:
