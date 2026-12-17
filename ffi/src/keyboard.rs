@@ -101,7 +101,8 @@ pub struct Arrangement {
     /// The pointing stick shown or hidden; `None` as the board has it.
     #[uniffi(default = None)]
     pub stick: Option<bool>,
-    /// Where the stick was dragged to, points; `None` where the board puts it.
+    /// Where the stick was dragged to, as shares (0 to 1) of `Picture.area` across and down,
+    /// so it stays put when the screen turns; `None` where the board puts it.
     #[uniffi(default = None)]
     pub stick_x: Option<f64>,
     #[uniffi(default = None)]
@@ -235,6 +236,8 @@ pub struct Picture {
     pub trackpad_mode: bool,
     /// The pointing stick: draw a red ring just filling this square (round the camera).
     pub stick: Option<Frame>,
+    /// The glass the keys may be arranged on (the screen below the top bar).
+    pub area: Frame,
 }
 
 /// The back trackpad right now: fingers counting (not resting or gripping), and whether a
@@ -319,6 +322,12 @@ impl State {
     }
 
     /// Lays the board out again (new screen or posture).
+    /// The screen below the top bar: where the keys may be arranged.
+    fn area(&self) -> Rect {
+        let bar = self.bar_frame(self.board()).height;
+        self.screen.as_ref().map_or(Rect::default(), |s| Rect::new(0.0, bar, s.width, s.height - bar))
+    }
+
     fn relayout(&mut self) {
         self.layout = self.screen.as_ref().map(|s| {
             let screen = layout::Screen {
@@ -330,11 +339,7 @@ impl State {
             let laid = layout::layout(self.board(), &screen, &cutouts);
             match self.arranged.get(&self.posture) {
                 // Arranged within the screen below the top bar.
-                Some(a) => {
-                    let bar = self.bar_frame(self.board()).height;
-                    let area = Rect::new(0.0, bar, s.width, s.height - bar);
-                    arrange::arrange(&laid, area, !self.board().trackpad.place.is_empty(), &(*a).into())
-                }
+                Some(a) => arrange::arrange(&laid, self.area(), !self.board().trackpad.place.is_empty(), &(*a).into()),
                 None => laid,
             }
         });
@@ -408,6 +413,7 @@ impl State {
                 gap: None,
                 trackpad_mode: false,
                 stick: None,
+                area: empty,
             };
         };
         let board = self.board();
@@ -440,6 +446,7 @@ impl State {
             board: l.board.into(),
             bar: self.bar_frame(board),
             trackpad: l.trackpad.iter().copied().map(Frame::from).collect(),
+            area: self.area().into(),
             stick: l.stick.map(|s| {
                 let r = s.ring;
                 Frame { x: s.centre.x - r, y: s.centre.y - r, width: 2.0 * r, height: 2.0 * r }

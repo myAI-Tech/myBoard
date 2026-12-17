@@ -48,8 +48,9 @@ pub struct Arrangement {
     /// The pointing stick shown or hidden: `None` as the board has it (round the camera on
     /// the closed Duo, none elsewhere).
     pub stick: Option<bool>,
-    /// Where the stick was dragged to, points; `None` round the camera, or in the middle of
-    /// the free glass.
+    /// Where the stick was dragged to, as shares of the usable area (0 to 1 across and down),
+    /// so it lands in the same place when the screen turns; `None` round the camera, or in
+    /// the middle of the free glass.
     pub stick_at: Option<Point>,
 }
 
@@ -120,11 +121,16 @@ pub fn arrange(l: &Layout, area: Rect, board_has_trackpad: bool, a: &Arrangement
         }
         let ring = l.stick.map_or(pitch * 0.45, |s| s.ring);
         let free = trackpad.first().map(|t| Point::new(t.mid_x(), t.mid_y()));
-        let centre = a
-            .stick_at
+        let dragged = a.stick_at.map(|f| Point::new(area.x + f.x * area.width, area.y + f.y * area.height));
+        let centre = dragged
             .or(l.stick.map(|s| s.centre))
             .or(free)
             .unwrap_or(Point::new(area.mid_x(), area.max_y() - ring * 1.5));
+        // The whole ring on the glass, never under the top bar.
+        let inside = |v: f64, lo: f64, hi: f64| {
+            if hi - lo < 2.0 * ring { (lo + hi) / 2.0 } else { v.clamp(lo + ring, hi - ring) }
+        };
+        let centre = Point::new(inside(centre.x, area.x, area.max_x()), inside(centre.y, area.y, area.max_y()));
         Stick::new(centre, ring, ring + pitch * 0.3)
     });
 
@@ -384,17 +390,22 @@ mod tests {
         assert!(l.stick.is_none(), "the open board has none of its own");
         let shown = arrange(&l, area, true, &Arrangement { stick: Some(true), ..Arrangement::default() });
         let s = shown.stick.expect("shown");
-        assert!(area.contains(s.centre) && s.ring > 0.0);
-        // Dragged onto the keys: inside its ring it wins over the key underneath.
+        assert!(area.inset(s.ring, s.ring).contains(s.centre), "the whole ring on the glass");
+        // Dragged onto the keys (G's spot, as shares of the area): inside its ring it wins
+        // over the key underneath.
         let g = l.keys.iter().find(|k| k.key == KeyId::G).unwrap().rect;
         let at = Point::new(g.mid_x(), g.mid_y());
-        let moved =
-            arrange(&l, area, true, &Arrangement { stick: Some(true), stick_at: Some(at), ..Arrangement::default() });
-        assert_eq!(moved.stick.unwrap().centre, at);
+        let share = Point::new((at.x - area.x) / area.width, (at.y - area.y) / area.height);
+        let on_g = Arrangement { stick: Some(true), stick_at: Some(share), ..Arrangement::default() };
+        let moved = arrange(&l, area, true, &on_g);
+        assert!(moved.stick.unwrap().centre.distance(at) < 1e-9);
         assert_eq!(moved.zone_at(at), crate::layout::Zone::Stick);
+        // Dragged into the top bar or off the edge: it stops with its whole ring on the glass.
+        let up = arrange(&l, area, true, &Arrangement { stick_at: Some(Point::new(-1.0, -1.0)), ..on_g });
+        let s = up.stick.unwrap();
+        assert!(s.centre.y - s.ring >= area.y - 1e-9 && s.centre.x - s.ring >= area.x - 1e-9);
         // Hidden: gone, and G is a key again.
-        let hidden =
-            arrange(&l, area, true, &Arrangement { stick: Some(false), stick_at: Some(at), ..Arrangement::default() });
+        let hidden = arrange(&l, area, true, &Arrangement { stick: Some(false), ..on_g });
         assert!(hidden.stick.is_none());
         assert_eq!(hidden.zone_at(at), crate::layout::Zone::Key(KeyId::G));
     }
