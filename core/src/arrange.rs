@@ -40,11 +40,14 @@ pub struct Arrangement {
     pub gap: Option<f64>,
     /// Dedicated trackpad areas round the keys: `None` as the board file has it.
     pub trackpad: Option<bool>,
+    /// Keys narrower (below 1) or back to full width, on top of `scale`: `None` is 1. On the
+    /// open Duo, where the halves can't move apart across the hinge, this is what G+H changes.
+    pub width: Option<f64>,
 }
 
 impl Default for Arrangement {
     fn default() -> Self {
-        Arrangement { scale: 1.0, dx: 0.0, dy: 0.0, gap: None, trackpad: None }
+        Arrangement { scale: 1.0, dx: 0.0, dy: 0.0, gap: None, trackpad: None, width: None }
     }
 }
 
@@ -61,9 +64,18 @@ pub fn arrange(l: &Layout, area: Rect, board_has_trackpad: bool, a: &Arrangement
         _ => l.keys.clone(),
     };
 
-    // 2. Size, about the board's centre.
-    let centre = bounds(&keys).map_or(Point::default(), |b| Point::new(b.mid_x(), b.mid_y()));
-    let keys: Vec<PlacedKey> = keys.iter().map(|k| PlacedKey { rect: scaled(k.rect, centre, scale), ..*k }).collect();
+    // 2. Size, about the board's centre; across a hinge, each half about its hinge edge, so
+    //    it stays hugging the hinge rather than sliding onto it.
+    let width = a.width.unwrap_or(1.0).clamp(MIN_SCALE, (1.0 / scale).max(MIN_SCALE));
+    let all = bounds(&keys).unwrap_or_default();
+    let side = |s| bounds_of(keys.iter().filter(|k| k.side == s));
+    let pivot = |s: Side| match (panel_hinge, s, side(s)) {
+        (true, Side::Left, Some(half)) => Point::new(half.max_x(), all.mid_y()),
+        (true, Side::Right, Some(half)) => Point::new(half.x, all.mid_y()),
+        _ => Point::new(all.mid_x(), all.mid_y()),
+    };
+    let keys: Vec<PlacedKey> =
+        keys.iter().map(|k| PlacedKey { rect: scaled(k.rect, pivot(k.side), scale * width, scale), ..*k }).collect();
 
     // 3. Move, then keep every key on the usable area.
     let moved = shift(&keys, a.dx, a.dy);
@@ -115,12 +127,12 @@ fn regap(keys: &[PlacedKey], gap: f64) -> Vec<PlacedKey> {
         .collect()
 }
 
-/// `r` scaled by `s` towards `c`.
-fn scaled(r: Rect, c: Point, s: f64) -> Rect {
-    if s == 1.0 {
+/// `r` scaled towards `c`: by `sx` across, `sy` down.
+fn scaled(r: Rect, c: Point, sx: f64, sy: f64) -> Rect {
+    if sx == 1.0 && sy == 1.0 {
         return r; // exactly as laid out (no rounding from scaling by one)
     }
-    Rect::new(c.x + (r.x - c.x) * s, c.y + (r.y - c.y) * s, r.width * s, r.height * s)
+    Rect::new(c.x + (r.x - c.x) * sx, c.y + (r.y - c.y) * sy, r.width * sx, r.height * sy)
 }
 
 fn shift(keys: &[PlacedKey], dx: f64, dy: f64) -> Vec<PlacedKey> {
@@ -206,6 +218,31 @@ mod tests {
         let split = arrange(&l, area, true, &Arrangement { gap: Some(2.0), ..Arrangement::default() });
         assert!(halves_gap(&joined).unwrap() < 1e-6);
         assert!((halves_gap(&split).unwrap() - 2.0).abs() < 1e-6);
+    }
+
+    /// The Duo opened flat: the split board, a half each side of the hinge.
+    fn duo_open() -> (Layout, Rect) {
+        let lib = Library::builtin();
+        let hinge = Rect::new(418.0, 0.0, 24.0, 420.0);
+        let screen = Screen { size: Size::new(860.0, 420.0), points_per_mm: 6.0, hinge: Some(hinge) };
+        (layout::layout(lib.board("split").unwrap(), &screen, &[]), Rect::new(0.0, 54.0, 860.0, 366.0))
+    }
+
+    #[test]
+    fn on_the_open_duo_narrower_or_smaller_halves_keep_hugging_the_hinge() {
+        let (l, area) = duo_open();
+        let (left, right) = (side(&l, Side::Left), side(&l, Side::Right));
+        for a in [
+            Arrangement { width: Some(0.7), ..Arrangement::default() },
+            Arrangement { scale: 0.7, ..Arrangement::default() },
+        ] {
+            let n = arrange(&l, area, true, &a);
+            let (nl, nr) = (side(&n, Side::Left), side(&n, Side::Right));
+            assert!((nl.max_x() - left.max_x()).abs() < 1e-6 && (nr.x - right.x).abs() < 1e-6, "{a:?}");
+            assert!(nl.width < left.width * 0.75 && nr.width < right.width * 0.75, "{a:?}");
+        }
+        let narrow = arrange(&l, area, true, &Arrangement { width: Some(0.7), ..Arrangement::default() });
+        assert_eq!(side(&narrow, Side::Left).height, left.height, "width alone leaves the height");
     }
 
     #[test]

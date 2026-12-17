@@ -1,7 +1,8 @@
 //! Handles: resize the board straight from the keys, without opening Arrange.
 //!
 //! Hold **G and H** together and pull them apart (or push them together) to split or join the
-//! halves. Hold **1 and 0** together and drag up or down to make the board bigger or smaller.
+//! halves; on the open Duo, where the hinge keeps the halves where they are, the same drag makes
+//! the keys wider or narrower. Hold **1 and 0** together and drag up or down to make the board bigger or smaller.
 //! Holding both keys of a pair for [`HOLD`] seconds turns them into handles: the two keys are
 //! let go (each was typed once, as any key press is), and from then on those two fingers only
 //! arrange the board until they lift.
@@ -67,17 +68,24 @@ pub struct Grab {
     pub right: Point,
     /// The arrangement then, with `gap` filled in (the gap as laid out, in key widths).
     pub from: Arrangement,
-    /// One key width and the board's height then, points.
+    /// One key width and the board's size then, points.
     pub pitch: f64,
+    pub board_width: f64,
     pub board_height: f64,
+    /// G+H changes the keys' width instead of the gap (the halves sit either side of a hinge).
+    pub widen: bool,
 }
 
 /// The arrangement with the fingers now at `left` and `right`.
 pub fn drag(g: &Grab, left: Point, right: Point) -> Arrangement {
     match g.handle {
         Handle::Split => {
-            // Each finger moving outwards widens the gap by as much.
+            // Each finger moving outwards widens the gap (or the board) by as much.
             let wider = (right.x - g.right.x) - (left.x - g.left.x);
+            if g.widen {
+                let width = g.from.width.unwrap_or(1.0) * (g.board_width + wider) / g.board_width.max(1.0);
+                return Arrangement { width: Some(width), ..g.from };
+            }
             let gap = g.from.gap.unwrap_or(0.0) + wider / g.pitch;
             Arrangement { gap: Some(gap.max(0.0)), ..g.from }
         }
@@ -123,7 +131,9 @@ mod tests {
             right: Point::new(160.0, 100.0),
             from: Arrangement { gap: Some(0.0), ..Arrangement::default() },
             pitch: 50.0,
+            board_width: 500.0,
             board_height: 250.0,
+            widen: false,
         }
     }
 
@@ -135,6 +145,14 @@ mod tests {
         let together = drag(&g, Point::new(130.0, 100.0), Point::new(130.0, 100.0));
         assert_eq!(together.gap, Some(0.0), "never less than joined");
         assert_eq!(apart.scale, 1.0, "splitting leaves the size alone");
+    }
+
+    #[test]
+    fn across_a_hinge_g_and_h_change_the_width_instead() {
+        let g = Grab { widen: true, ..grab(Handle::Split) };
+        let narrower = drag(&g, Point::new(150.0, 100.0), Point::new(110.0, 100.0));
+        assert_eq!(narrower.width, Some(0.8), "100 points narrower on a 500-point board");
+        assert_eq!(narrower.gap, g.from.gap, "the gap stays");
     }
 
     #[test]
