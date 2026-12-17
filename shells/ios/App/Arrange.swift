@@ -24,6 +24,7 @@ enum Arrangements {
         var gap: Double?
         var trackpad: Bool?
         var width: Double?
+        var fan: Bool?
     }
 
     private static func key(_ p: Posture) -> String { "arrangement.\(p)" }
@@ -31,20 +32,20 @@ enum Arrangements {
     static func load(_ p: Posture) -> Arrangement? {
         guard let data = UserDefaults.standard.data(forKey: key(p)),
               let s = try? JSONDecoder().decode(Saved.self, from: data) else { return nil }
-        return Arrangement(scale: s.scale, dx: s.dx, dy: s.dy, gap: s.gap, trackpad: s.trackpad, width: s.width)
+        return Arrangement(scale: s.scale, dx: s.dx, dy: s.dy, gap: s.gap, trackpad: s.trackpad, width: s.width, fan: s.fan)
     }
 
     /// `nil` forgets it: the board goes back to how its file has it.
     static func save(_ a: Arrangement?, for p: Posture) {
         guard let a else { return UserDefaults.standard.removeObject(forKey: key(p)) }
-        let s = Saved(scale: a.scale, dx: a.dx, dy: a.dy, gap: a.gap, trackpad: a.trackpad, width: a.width)
+        let s = Saved(scale: a.scale, dx: a.dx, dy: a.dy, gap: a.gap, trackpad: a.trackpad, width: a.width, fan: a.fan)
         UserDefaults.standard.set(try? JSONEncoder().encode(s), forKey: key(p))
     }
 }
 
 extension Arrangement {
     /// As the board file has it.
-    static let asDesigned = Arrangement(scale: 1, dx: 0, dy: 0, gap: nil, trackpad: nil, width: nil)
+    static let asDesigned = Arrangement(scale: 1, dx: 0, dy: 0, gap: nil, trackpad: nil, width: nil, fan: nil)
 }
 
 /// Laid over the board while arranging, instead of the touch surface: one finger drags the
@@ -149,7 +150,7 @@ struct ArrangeOutline: View {
     }
 }
 
-/// The top bar while arranging: split or join, trackpad areas, reset and done.
+/// The top bar while arranging: split or join, the thumb arc, trackpad areas, reset and done.
 struct ArrangeBar: View {
     let model: KeyboardModel
 
@@ -162,6 +163,10 @@ struct ArrangeBar: View {
             if let gap = pic.gap {
                 Button(gap > 0.25 ? "Join" : "Split") { model.arrange(with: { $0.gap = gap > 0.25 ? 0 : 1 }) }
             }
+            Toggle("Thumb arc", isOn: Binding(
+                get: { model.arrangement.fan ?? false },
+                set: { on in model.arrange(with: { $0.fan = on ? true : nil }) }))
+                .fixedSize()
             Toggle("Trackpad areas", isOn: Binding(
                 get: { model.arrangement.trackpad ?? !model.picture.trackpad.isEmpty },
                 set: { on in model.arrange(with: { $0.trackpad = on }) }))

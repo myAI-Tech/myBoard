@@ -174,7 +174,7 @@ private struct KeyCap: View {
         let well = RoundedRectangle(cornerRadius: pitch * look.corner + rim)
         well.fill(Color(look.base).shadow(.inner(color: .black.opacity(0.9), radius: 2, y: 1.5)))
             .overlay(well.strokeBorder(Color.white.opacity(0.06), lineWidth: 0.5)) // the lip catching light
-            .place(cap.frame.rect.insetBy(dx: -rim, dy: -rim))
+            .place(cap.frame.rect.insetBy(dx: -rim, dy: -rim), turned: cap.angle)
         RoundedRectangle(cornerRadius: pitch * look.corner)
             .fill(Color(cap.pressed ? look.capPressed : look.cap)
                 .shadow(.inner(color: .white.opacity(cap.pressed ? 0 : 0.07), radius: 0.5, y: 0.5)))
@@ -193,7 +193,7 @@ private struct KeyCap: View {
                     .lineLimit(1)
                     .padding(.horizontal, 3)
             }
-            .place(cap.frame.rect)
+            .place(cap.frame.rect, turned: cap.angle)
     }
 }
 
@@ -215,7 +215,10 @@ private extension View {
     /// stack is as big as the screen and nothing in it is cut off. With `offset` the stack was
     /// only as big as its largest piece (once the plate under the keys went, the trackpad
     /// area), and keys below that were clipped away.
-    func place(_ r: CGRect) -> some View {
-        frame(width: max(0, r.width), height: max(0, r.height)).position(x: r.midX, y: r.midY)
+    /// `turned` (radians, clockwise) turns it about its middle first: keys in the thumb arc.
+    func place(_ r: CGRect, turned angle: Double = 0) -> some View {
+        frame(width: max(0, r.width), height: max(0, r.height))
+            .rotationEffect(.radians(angle))
+            .position(x: r.midX, y: r.midY)
     }
 }

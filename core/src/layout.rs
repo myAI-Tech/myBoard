@@ -52,11 +52,24 @@ pub struct Screen {
 pub struct PlacedKey {
     pub key: KeyId,
     pub side: Side,
-    /// The key's whole cell (touches its neighbours). Hit-test with this.
+    /// The key's whole cell (touches its neighbours), before turning.
     pub rect: Rect,
+    /// Turned this far about the cell's centre, radians, clockwise on screen. 0 on a flat
+    /// board; the thumb-arc shape (`arrange.rs`) turns keys to face the thumb.
+    pub angle: f64,
 }
 
 impl PlacedKey {
+    /// Whether `p` is on this key, `grow` points round it included. Hit-test with this.
+    pub fn contains(&self, p: Point, grow: f64) -> bool {
+        let c = Point::new(self.rect.mid_x(), self.rect.mid_y());
+        // Turn the point back by the key's angle, then test the plain rectangle.
+        let (sin, cos) = (-self.angle).sin_cos();
+        let (dx, dy) = (p.x - c.x, p.y - c.y);
+        let local = Point::new(c.x + dx * cos - dy * sin, c.y + dx * sin + dy * cos);
+        self.rect.inset(-grow, -grow).contains(local)
+    }
+
     /// The cap to draw: the cell with `gap` points of space shared with each neighbour.
     pub fn cap(&self, gap: f64) -> Rect {
         self.rect.inset(gap / 2.0, gap / 2.0)
@@ -104,7 +117,7 @@ pub struct Layout {
 impl Layout {
     /// What is under `p`.
     pub fn zone_at(&self, p: Point) -> Zone {
-        if let Some(k) = self.keys.iter().find(|k| k.rect.contains(p)) {
+        if let Some(k) = self.keys.iter().find(|k| k.contains(p, 0.0)) {
             return Zone::Key(k.key);
         }
         if self.hinge.is_some_and(|h| h.inset(-HINGE_PAD, 0.0).contains(p)) {
@@ -115,7 +128,7 @@ impl Layout {
         }
         // Within reach of a key: that key, for a tap that just missed.
         let reach = self.pitch * 0.15;
-        let nearest = self.keys.iter().find(|k| k.rect.inset(-reach, -reach).contains(p)).map(|k| k.key);
+        let nearest = self.keys.iter().find(|k| k.contains(p, reach)).map(|k| k.key);
         Zone::Gap { nearest }
     }
 }
@@ -238,6 +251,7 @@ fn place(board: &Board, bx: Rect, screen: &Screen) -> Placement {
                     ),
                     s.part,
                 ),
+                angle: 0.0,
             })
         })
         .collect();
