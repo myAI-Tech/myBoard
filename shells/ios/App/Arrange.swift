@@ -1,6 +1,10 @@
 // Arrange.swift: moving, resizing, splitting and joining the board, and turning on trackpad
 // areas in the free glass round it.
 //
+// Two ways in: the Arrange button (drag, pinch, Split / Join), or straight from the keys:
+// hold G and H together and pull them apart or together; hold 1 and 0 and drag up or down
+// (core/src/handles.rs).
+//
 // The core does the arranging (`arrange.rs`): this file only turns gestures into an
 // `Arrangement` and saves it. One arrangement per posture (phone sideways, Duo open, ...),
 // kept in UserDefaults. It holds five numbers about the board's shape and nothing typed
