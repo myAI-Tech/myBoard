@@ -94,8 +94,7 @@ fn run(pair_now: bool, app: bool) {
     };
     let port = listener.local_addr().map(|a| a.port()).unwrap_or(PORT);
     let name = mac::computer_name();
-    let addresses: Vec<String> =
-        own_addresses().iter().filter(|a| a.is_ipv4() && !a.is_loopback()).map(|a| format!("{a}:{port}")).collect();
+    let addresses = phone_addresses(&own_addresses(), port);
     let keys = store::load();
     let code = (pair_now || keys.is_empty()).then(new_code);
     let shared = Arc::new(Mutex::new(Shared { keys, code, failures: 0, name: name.clone(), addresses, app }));
@@ -116,6 +115,7 @@ fn run(pair_now: bool, app: bool) {
     if app {
         let shared = Arc::clone(&shared);
         std::thread::spawn(move || listen_to_app(&shared));
+        std::thread::spawn(watch_access);
     }
     for stream in listener.incoming().flatten() {
         let shared = Arc::clone(&shared);
@@ -136,6 +136,33 @@ fn show_code(s: &Shared) {
         println!("{}", qr.render::<Dense1x2>().dark_color(Dense1x2::Light).light_color(Dense1x2::Dark).build());
     }
     say(s.app, &Note::Code { code: code.digits(), link });
+}
+
+/// The addresses a phone can reach us at, for the QR code and the address hint: home and
+/// office network addresses only (192.168.x.x, 10.x.x.x, 172.16-31.x.x). Not loopback, not
+/// self-assigned 169.254.x.x (no use over Wi-Fi), not VPN or CGNAT ranges such as 100.x.x.x
+/// (the phone refuses those anyway).
+fn phone_addresses(own: &[IpAddr], port: u16) -> Vec<String> {
+    own.iter()
+        .filter_map(|a| match a {
+            IpAddr::V4(v4) if v4.is_private() => Some(format!("{v4}:{port}")),
+            _ => None,
+        })
+        .collect()
+}
+
+/// Tells the menu-bar app when the Accessibility permission changes, so it doesn't keep saying
+/// "can't type" after you allow it.
+fn watch_access() {
+    let mut last = mac::can_type();
+    loop {
+        std::thread::sleep(Duration::from_secs(2));
+        let now = mac::can_type();
+        if now != last {
+            last = now;
+            say(true, &Note::CanType(now));
+        }
+    }
 }
 
 /// Commands from the menu-bar app, one per line, until it closes our input.
@@ -273,5 +300,19 @@ fn wrong_code(shared: &Mutex<Shared>) {
         show_code(&s);
     } else {
         say(s.app, &Note::WrongCode { tries: failures, max: pairing::MAX_TRIES });
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_qr_code_offers_only_home_network_addresses() {
+        let own: Vec<IpAddr> = ["127.0.0.1", "169.254.10.2", "192.168.1.20", "100.101.102.103", "10.0.0.5", "fe80::1"]
+            .iter()
+            .map(|a| a.parse().unwrap())
+            .collect();
+        assert_eq!(phone_addresses(&own, 47800), ["192.168.1.20:47800", "10.0.0.5:47800"]);
     }
 }
