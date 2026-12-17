@@ -20,7 +20,7 @@
 
 use crate::dsl::Side;
 use crate::geometry::{Point, Rect};
-use crate::layout::{Layout, MIN_TRACKPAD, PlacedKey};
+use crate::layout::{Layout, MIN_TRACKPAD, PlacedKey, Stick};
 
 /// The smallest a board may be made, as a share of its full size.
 pub const MIN_SCALE: f64 = 0.5;
@@ -45,11 +45,27 @@ pub struct Arrangement {
     pub width: Option<f64>,
     /// The thumb-arc shape: each half fanned round its thumb ([`fan`]). `None` is flat.
     pub fan: Option<bool>,
+    /// The pointing stick shown or hidden: `None` as the board has it (round the camera on
+    /// the closed Duo, none elsewhere).
+    pub stick: Option<bool>,
+    /// Where the stick was dragged to, points; `None` round the camera, or in the middle of
+    /// the free glass.
+    pub stick_at: Option<Point>,
 }
 
 impl Default for Arrangement {
     fn default() -> Self {
-        Arrangement { scale: 1.0, dx: 0.0, dy: 0.0, gap: None, trackpad: None, width: None, fan: None }
+        Arrangement {
+            scale: 1.0,
+            dx: 0.0,
+            dy: 0.0,
+            gap: None,
+            trackpad: None,
+            width: None,
+            fan: None,
+            stick: None,
+            stick_at: None,
+        }
     }
 }
 
@@ -97,7 +113,23 @@ pub fn arrange(l: &Layout, area: Rect, board_has_trackpad: bool, a: &Arrangement
     let trackpad =
         if a.trackpad.unwrap_or(board_has_trackpad) { free_strips(&keys, board, area, pitch) } else { Vec::new() };
 
+    // 5. The stick: where it was dragged, else round the camera, else in the free glass.
+    let stick = a.stick.unwrap_or(l.stick.is_some()).then(|| {
+        if let (None, Some(round_camera)) = (a.stick_at, l.stick) {
+            return round_camera;
+        }
+        let ring = l.stick.map_or(pitch * 0.45, |s| s.ring);
+        let free = trackpad.first().map(|t| Point::new(t.mid_x(), t.mid_y()));
+        let centre = a
+            .stick_at
+            .or(l.stick.map(|s| s.centre))
+            .or(free)
+            .unwrap_or(Point::new(area.mid_x(), area.max_y() - ring * 1.5));
+        Stick::new(centre, ring, ring + pitch * 0.3)
+    });
+
     Layout {
+        stick,
         clear: !keys.iter().any(|k| l.avoided.iter().any(|r| k.rect.intersects(r))),
         pitch,
         row_height: l.row_height * scale,
@@ -344,6 +376,27 @@ mod tests {
         }
         // The halves mirror: the left leans one way, the right the other.
         assert!(key(KeyId::C).angle * key(KeyId::M).angle < 0.0);
+    }
+
+    #[test]
+    fn the_stick_can_be_shown_dragged_anywhere_and_hidden() {
+        let (l, area) = duo_open();
+        assert!(l.stick.is_none(), "the open board has none of its own");
+        let shown = arrange(&l, area, true, &Arrangement { stick: Some(true), ..Arrangement::default() });
+        let s = shown.stick.expect("shown");
+        assert!(area.contains(s.centre) && s.ring > 0.0);
+        // Dragged onto the keys: inside its ring it wins over the key underneath.
+        let g = l.keys.iter().find(|k| k.key == KeyId::G).unwrap().rect;
+        let at = Point::new(g.mid_x(), g.mid_y());
+        let moved =
+            arrange(&l, area, true, &Arrangement { stick: Some(true), stick_at: Some(at), ..Arrangement::default() });
+        assert_eq!(moved.stick.unwrap().centre, at);
+        assert_eq!(moved.zone_at(at), crate::layout::Zone::Stick);
+        // Hidden: gone, and G is a key again.
+        let hidden =
+            arrange(&l, area, true, &Arrangement { stick: Some(false), stick_at: Some(at), ..Arrangement::default() });
+        assert!(hidden.stick.is_none());
+        assert_eq!(hidden.zone_at(at), crate::layout::Zone::Key(KeyId::G));
     }
 
     /// The Duo opened flat: the split board, a half each side of the hinge.
