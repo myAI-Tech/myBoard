@@ -20,6 +20,7 @@
 
 use crate::dsl::Side;
 use crate::geometry::{Point, Rect};
+use crate::keys::KeyId;
 use crate::layout::{Layout, MIN_TRACKPAD, PlacedKey, Stick};
 
 /// Glass left beside the keys when they're made as wide as they go, points.
@@ -47,6 +48,9 @@ pub struct Arrangement {
     pub width: Option<f64>,
     /// The thumb-arc shape: each half fanned round its thumb ([`fan`]). `None` is flat.
     pub fan: Option<bool>,
+    /// With the thumb arc, one space bar joining the halves along the bottom instead of one
+    /// under each thumb (not across a hinge). `None` is one each.
+    pub join_space: Option<bool>,
     /// The pointing stick shown or hidden: `None` as the board has it (round the camera on
     /// the closed Duo, none elsewhere).
     pub stick: Option<bool>,
@@ -66,6 +70,7 @@ impl Default for Arrangement {
             trackpad: None,
             width: None,
             fan: None,
+            join_space: None,
             stick: None,
             stick_at: None,
         }
@@ -111,7 +116,10 @@ pub fn arrange(l: &Layout, area: Rect, board_has_trackpad: bool, a: &Arrangement
     //    which places the keys itself.)
     let moved = shift(&keys, a.dx, a.dy);
     let keys = match bounds(&moved) {
-        _ if a.fan == Some(true) => fan(&keys, area, l.hinge.filter(|_| panel_hinge), (scale * width).min(1.0)),
+        _ if a.fan == Some(true) => {
+            let fanned = fan(&keys, area, l.hinge.filter(|_| panel_hinge), (scale * width).min(1.0));
+            if a.join_space == Some(true) && !panel_hinge { joined_space(fanned) } else { fanned }
+        }
         Some(b) => shift(
             &moved,
             back_inside(b.x, b.width, area.x, area.width),
@@ -228,6 +236,16 @@ fn fan(keys: &[PlacedKey], area: Rect, hinge: Option<Rect>, size: f64) -> Vec<Pl
             PlacedKey { rect: Rect::new(x - nw / 2.0, y - nh / 2.0, nw, nh), angle, ..*key }
         })
         .collect()
+}
+
+/// One space bar along the bottom, from the left thumb's to the right's: both space keys
+/// become the same flat bar, so a thumb anywhere along it types a space.
+fn joined_space(keys: Vec<PlacedKey>) -> Vec<PlacedKey> {
+    let Some(both) = bounds_of(keys.iter().filter(|k| k.key == KeyId::Space)) else { return keys };
+    // As tall as the space keys stand, sitting on the bottom of the lowest one.
+    let height = keys.iter().filter(|k| k.key == KeyId::Space).map(|k| k.rect.height).fold(0.0, f64::max);
+    let bar = Rect::new(both.x, both.max_y() - height, both.width, height);
+    keys.into_iter().map(|k| if k.key == KeyId::Space { PlacedKey { rect: bar, angle: 0.0, ..k } } else { k }).collect()
 }
 
 /// Key widths between the halves as laid out now; `None` for a board in one block.
@@ -393,6 +411,26 @@ mod tests {
         }
         // The halves mirror: the left leans one way, the right the other.
         assert!(key(KeyId::C).angle * key(KeyId::M).angle < 0.0);
+    }
+
+    #[test]
+    fn the_thumb_arc_can_join_the_space_bars_into_one() {
+        let (l, area) = slab();
+        let a = Arrangement { fan: Some(true), join_space: Some(true), ..Arrangement::default() };
+        let joined = arrange(&l, area, true, &a);
+        let spaces: Vec<_> = joined.keys.iter().filter(|k| k.key == KeyId::Space).collect();
+        assert!(spaces.len() == 2 && spaces[0].rect == spaces[1].rect && spaces[0].angle == 0.0);
+        let bar = spaces[0].rect;
+        // From one thumb to the other, and no other key's middle lands on it.
+        assert!(joined.zone_at(Point::new(bar.mid_x(), bar.mid_y())) == crate::layout::Zone::Key(KeyId::Space));
+        for k in joined.keys.iter().filter(|k| k.key != KeyId::Space) {
+            assert!(!bar.contains(Point::new(k.rect.mid_x(), k.rect.mid_y())), "{:?} is on the space bar", k.key);
+        }
+        // Across the open Duo's hinge it stays one each.
+        let (d, darea) = duo_open();
+        let split = arrange(&d, darea, true, &a);
+        let s: Vec<_> = split.keys.iter().filter(|k| k.key == KeyId::Space).collect();
+        assert_ne!(s[0].rect, s[1].rect);
     }
 
     #[test]
