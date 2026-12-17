@@ -76,6 +76,7 @@ final class Connection {
 
     func start() {
         guard browser == nil else { return }
+        Keychain.shareNames() // the widgets learn computers paired before they existed
         let b = NWBrowser(for: .bonjour(type: "_myboard._tcp", domain: "local."), using: Self.parameters)
         b.stateUpdateHandler = { [weak self] state in
             guard let self else { return }
