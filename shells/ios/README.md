@@ -52,7 +52,7 @@ real phone for typing and pointing.
 | `build-core.sh` | builds the Rust core for iOS and writes its Swift API into `Generated/` |
 | `App/MyBoardApp.swift` | the entry point, and a map of the other files |
 | `App/KeyboardScreen.swift` | draws the all-glass board (keys set in wells), the top bar and the pairing sheet button |
-| `App/Arrange.swift` | **Arrange** mode: drag to move, pinch to resize, Split / Join, trackpad areas; saved per posture. Or from the keys: hold G+H and pull apart, hold 1+0 and drag up or down |
+| `App/Arrange.swift` | **Arrange** mode: drag to move, pinch to resize, Split / Join, Thumb arc (each half bent round your thumb), trackpad areas; saved per posture. Or from the keys: hold G+H and pull apart, hold 1+0 and drag up or down |
 | `App/TouchSurface.swift` | a multi-touch view that hands every finger to the core |
 | `App/KeyboardModel.swift` | holds the core's `Keyboard`; touch -> core -> events -> connection |
 | `App/Connection.swift` | Bonjour and the socket; hands bytes to the core's `Link` |

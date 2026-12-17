@@ -95,6 +95,9 @@ pub struct Arrangement {
     /// Keys narrower than full width (0.5 to 1); `None` is full width.
     #[uniffi(default = None)]
     pub width: Option<f64>,
+    /// The thumb-arc shape: each half bent round its thumb. `None` is flat.
+    #[uniffi(default = None)]
+    pub fan: Option<bool>,
 }
 
 /// The widest the handles pull the halves apart, in key widths.
@@ -102,18 +105,19 @@ const MAX_GAP: f64 = 6.0;
 
 impl Arrangement {
     /// As the board file has it.
-    const DESIGNED: Arrangement = Arrangement { scale: 1.0, dx: 0.0, dy: 0.0, gap: None, trackpad: None, width: None };
+    const DESIGNED: Arrangement =
+        Arrangement { scale: 1.0, dx: 0.0, dy: 0.0, gap: None, trackpad: None, width: None, fan: None };
 }
 
 impl From<Arranged> for Arrangement {
     fn from(a: Arranged) -> Arrangement {
-        Arrangement { scale: a.scale, dx: a.dx, dy: a.dy, gap: a.gap, trackpad: a.trackpad, width: a.width }
+        Arrangement { scale: a.scale, dx: a.dx, dy: a.dy, gap: a.gap, trackpad: a.trackpad, width: a.width, fan: a.fan }
     }
 }
 
 impl From<Arrangement> for Arranged {
     fn from(a: Arrangement) -> Arranged {
-        Arranged { scale: a.scale, dx: a.dx, dy: a.dy, gap: a.gap, trackpad: a.trackpad, width: a.width }
+        Arranged { scale: a.scale, dx: a.dx, dy: a.dy, gap: a.gap, trackpad: a.trackpad, width: a.width, fan: a.fan }
     }
 }
 
@@ -167,6 +171,9 @@ pub struct Cap {
     pub pressed: bool,
     /// Shift, Sym and Num carry a small lamp: lit when caps lock or the layer is on.
     pub lamp: Option<bool>,
+    /// Turned this far about its middle, radians, clockwise: 0 unless the board is in the
+    /// thumb-arc shape.
+    pub angle: f64,
 }
 
 /// Everything to draw.
@@ -381,6 +388,7 @@ impl State {
                     legend,
                     pressed: pressed.contains(&k.key),
                     lamp,
+                    angle: k.angle,
                 }
             })
             .collect();
@@ -712,7 +720,8 @@ mod tests {
         let k = phone();
         let before = k.picture();
         assert!(before.gap.unwrap() < 1e-6, "the sideways board is one seamless block");
-        let split = Arrangement { scale: 0.8, dx: 0.0, dy: 0.0, gap: Some(1.0), trackpad: Some(true), width: None };
+        let split =
+            Arrangement { scale: 0.8, dx: 0.0, dy: 0.0, gap: Some(1.0), trackpad: Some(true), width: None, fan: None };
         k.set_arrangement(Posture::Slab, Some(split));
         let after = k.picture();
         assert!((after.gap.unwrap() - 1.0).abs() < 1e-6 && after.pitch < before.pitch);

@@ -43,11 +43,13 @@ pub struct Arrangement {
     /// Keys narrower (below 1) or back to full width, on top of `scale`: `None` is 1. On the
     /// open Duo, where the halves can't move apart across the hinge, this is what G+H changes.
     pub width: Option<f64>,
+    /// The thumb-arc shape: each half fanned round its thumb ([`fan`]). `None` is flat.
+    pub fan: Option<bool>,
 }
 
 impl Default for Arrangement {
     fn default() -> Self {
-        Arrangement { scale: 1.0, dx: 0.0, dy: 0.0, gap: None, trackpad: None, width: None }
+        Arrangement { scale: 1.0, dx: 0.0, dy: 0.0, gap: None, trackpad: None, width: None, fan: None }
     }
 }
 
@@ -77,9 +79,11 @@ pub fn arrange(l: &Layout, area: Rect, board_has_trackpad: bool, a: &Arrangement
     let keys: Vec<PlacedKey> =
         keys.iter().map(|k| PlacedKey { rect: scaled(k.rect, pivot(k.side), scale * width, scale), ..*k }).collect();
 
-    // 3. Move, then keep every key on the usable area.
+    // 3. Move, then keep every key on the usable area. (Or fan each half round its thumb,
+    //    which places the keys itself.)
     let moved = shift(&keys, a.dx, a.dy);
     let keys = match bounds(&moved) {
+        _ if a.fan == Some(true) => fan(&keys, area, l.hinge.filter(|_| panel_hinge), (scale * width).min(1.0)),
         Some(b) => shift(
             &moved,
             back_inside(b.x, b.width, area.x, area.width),
@@ -102,6 +106,72 @@ pub fn arrange(l: &Layout, area: Rect, board_has_trackpad: bool, a: &Arrangement
         keys,
         ..l.clone()
     }
+}
+
+/// How much of its panel a fanned half reaches, across and up, before it is made smaller:
+/// nearly to the top, and most of the way across, leaving glass by the middle for the
+/// trackpad.
+const FAN_ACROSS: f64 = 0.85;
+const FAN_UP: f64 = 0.97;
+/// Keys are this share of their cell, so turned neighbours never touch.
+const FAN_KEY: f64 = 0.92;
+
+/// The thumb-arc shape: each half bent into the quarter-circle a thumb sweeps.
+///
+/// Holding a phone or an open Duo in both hands, each thumb pivots near a bottom outer corner
+/// and reaches comfortably along an arc: up the side to above Esc, round and down to the
+/// bottom. The flat board's far inner top corner (5, T, 6, Y) is the stretch; the outer column
+/// and the bottom row are easy. So each half's rectangle is bent into a quarter of an ellipse
+/// round that corner (the "elliptical grid" map: square to disc, rows and columns kept). The
+/// straight edges stay put, the far corner is pulled in along the arc, rows bow round the
+/// thumb, and each key turns to follow its row. Key order never changes, so typing is still
+/// by feel.
+fn fan(keys: &[PlacedKey], area: Rect, hinge: Option<Rect>, size: f64) -> Vec<PlacedKey> {
+    let half = |s| bounds_of(keys.iter().filter(|k| k.side == s));
+    // Each half's panel: either side of the hinge, or of the middle.
+    let (left_end, right_start) = hinge.map_or((area.mid_x(), area.mid_x()), |h| (h.x, h.max_x()));
+    let panel_width = |s| if s == Side::Left { left_end - area.x } else { area.max_x() - right_start };
+
+    // Square to quarter-disc: (x, y) in 0..1 from the corner, out to the arc.
+    let disc = |x: f64, y: f64| (x * (1.0 - y * y / 2.0).sqrt(), y * (1.0 - x * x / 2.0).sqrt());
+
+    keys.iter()
+        .map(|key| {
+            let Some(h) = half(key.side) else { return *key };
+            let left = key.side == Side::Left;
+            let (rx, ry) = (panel_width(key.side) * FAN_ACROSS * size, area.height * FAN_UP * size);
+            // A point on the flat half to its place on the arc. Measured from the half's
+            // bottom outer corner; that corner sits on the panel's.
+            let bend = |p: Point| {
+                let x = if left { p.x - h.x } else { h.max_x() - p.x } / h.width;
+                let y = (h.max_y() - p.y) / h.height;
+                let (bx, by) = disc(x.clamp(0.0, 1.0), y.clamp(0.0, 1.0));
+                let corner_x = if left { area.x } else { area.max_x() };
+                Point::new(corner_x + if left { bx * rx } else { -bx * rx }, area.max_y() - by * ry)
+            };
+            // The key's middle moves; its width and height follow how much the map stretches
+            // there, and it turns with its row.
+            let (w, ht) = (key.rect.width, key.rect.height);
+            let c = Point::new(key.rect.mid_x(), key.rect.mid_y());
+            let centre = bend(c);
+            let (east, west) = (bend(Point::new(c.x + w / 2.0, c.y)), bend(Point::new(c.x - w / 2.0, c.y)));
+            let (north, south) = (bend(Point::new(c.x, c.y - ht / 2.0)), bend(Point::new(c.x, c.y + ht / 2.0)));
+            let (along, up) =
+                (Point::new(east.x - west.x, east.y - west.y), Point::new(north.x - south.x, north.y - south.y));
+            let angle = along.y.atan2(along.x);
+            // Columns lean against the rows near the far corner, so a key's height is only the
+            // part of its column square to its row.
+            let width = along.x.hypot(along.y);
+            let height = (along.x * up.y - along.y * up.x).abs() / width;
+            let (nw, nh) = (width * FAN_KEY, height * FAN_KEY);
+            // A long key turned near an edge pokes past it: slide it back on.
+            let (sin, cos) = angle.sin_cos();
+            let (hw, hh) = ((nw * cos.abs() + nh * sin.abs()) / 2.0, (nw * sin.abs() + nh * cos.abs()) / 2.0);
+            let x = centre.x.clamp(area.x + hw, (area.max_x() - hw).max(area.x + hw));
+            let y = centre.y.clamp(area.y + hh, (area.max_y() - hh).max(area.y + hh));
+            PlacedKey { rect: Rect::new(x - nw / 2.0, y - nh / 2.0, nw, nh), angle, ..*key }
+        })
+        .collect()
 }
 
 /// Key widths between the halves as laid out now; `None` for a board in one block.
@@ -188,6 +258,7 @@ mod tests {
     use super::*;
     use crate::dsl::Library;
     use crate::geometry::Size;
+    use crate::keys::KeyId;
     use crate::layout::{self, Screen};
 
     /// The phone-sideways board on an 852 x 393 screen, under a 54 pt bar.
@@ -218,6 +289,48 @@ mod tests {
         let split = arrange(&l, area, true, &Arrangement { gap: Some(2.0), ..Arrangement::default() });
         assert!(halves_gap(&joined).unwrap() < 1e-6);
         assert!((halves_gap(&split).unwrap() - 2.0).abs() < 1e-6);
+    }
+
+    /// The four corners of a key as drawn, turned by its angle.
+    fn corners(k: &PlacedKey) -> [Point; 4] {
+        let (c, (sin, cos)) = (Point::new(k.rect.mid_x(), k.rect.mid_y()), k.angle.sin_cos());
+        let (w, h) = (k.rect.width / 2.0, k.rect.height / 2.0);
+        [(-w, -h), (w, -h), (w, h), (-w, h)].map(|(x, y)| Point::new(c.x + x * cos - y * sin, c.y + x * sin + y * cos))
+    }
+
+    #[test]
+    fn the_thumb_arc_keeps_every_key_on_the_glass_and_apart() {
+        for (l, area) in [slab(), duo_open()] {
+            let fanned = arrange(&l, area, true, &Arrangement { fan: Some(true), ..Arrangement::default() });
+            assert_eq!(fanned.keys.len(), l.keys.len());
+            for k in &fanned.keys {
+                for c in corners(k) {
+                    assert!(area.inset(-0.5, -0.5).contains(c), "{:?} off the glass at {c:?}", k.key);
+                }
+                // Apart: no key's centre or corner lands inside another.
+                for o in fanned.keys.iter().filter(|o| o.key != k.key) {
+                    let centre = Point::new(k.rect.mid_x(), k.rect.mid_y());
+                    assert!(!o.contains(centre, 0.0), "{:?} sits on {:?}", k.key, o.key);
+                }
+            }
+            // And a tap on a key's middle still finds that key.
+            for k in &fanned.keys {
+                let centre = Point::new(k.rect.mid_x(), k.rect.mid_y());
+                assert!(k.contains(centre, 0.0));
+            }
+        }
+    }
+
+    #[test]
+    fn the_thumb_arc_reaches_up_the_outer_edges_and_turns_keys_towards_the_thumb() {
+        let (l, area) = duo_open();
+        let fanned = arrange(&l, area, true, &Arrangement { fan: Some(true), ..Arrangement::default() });
+        let key = |id: KeyId| *fanned.keys.iter().find(|k| k.key == id).unwrap();
+        let (esc, t) = (key(KeyId::Esc), key(KeyId::T));
+        assert!(esc.rect.mid_y() < t.rect.mid_y(), "the outer top key is the highest");
+        assert!(esc.rect.mid_x() < t.rect.mid_x());
+        // The halves mirror: the left leans one way, the right the other.
+        assert!(key(KeyId::C).angle * key(KeyId::M).angle < 0.0);
     }
 
     /// The Duo opened flat: the split board, a half each side of the hinge.
