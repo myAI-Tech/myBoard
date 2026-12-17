@@ -33,24 +33,24 @@ fn recipe(board: &Board, c: char) -> Option<Vec<KeyId>> {
     direct.or_else(layered)
 }
 
-/// Presses each key of the recipe (holding them all), returning the last key-down sent.
+/// Presses each key of the recipe (holding them all), then lifts the last one, returning the
+/// key-down it sent (the space bar types when it lifts, every other key when it goes down).
 fn type_it(board: &Board, keys: &[KeyId]) -> Option<Message> {
-    let press = |(s, _): (InputState, Option<Message>), (i, k): (usize, &KeyId)| {
-        let e = Event::Touch {
-            id: i as u32,
-            phase: Phase::Began,
-            at: Point::default(),
-            time: i as f64 * 0.01,
-            zone: Zone::Key(*k),
-        };
-        let (next, out) = input::reduce(&s, &e, &board.layers);
-        let sent = out.into_iter().find_map(|o| match o {
-            Output::Send(m @ Message::Key { down: true, .. }) => Some(m),
-            _ => None,
-        });
-        (next, sent)
+    let touch = |s: &InputState, i: usize, k: KeyId, phase: Phase| {
+        let e = Event::Touch { id: i as u32, phase, at: Point::default(), time: i as f64 * 0.01, zone: Zone::Key(k) };
+        input::reduce(s, &e, &board.layers)
     };
-    keys.iter().enumerate().fold((InputState::default(), None), press).1
+    let held = keys[..keys.len() - 1]
+        .iter()
+        .enumerate()
+        .fold(InputState::default(), |s, (i, k)| touch(&s, i, *k, Phase::Began).0);
+    let (i, last) = (keys.len() - 1, keys[keys.len() - 1]);
+    let (pressed, down) = touch(&held, i, last, Phase::Began);
+    let (_, up) = touch(&pressed, i, last, Phase::Ended);
+    down.into_iter().chain(up).find_map(|o| match o {
+        Output::Send(m @ Message::Key { down: true, .. }) => Some(m),
+        _ => None,
+    })
 }
 
 #[test]
