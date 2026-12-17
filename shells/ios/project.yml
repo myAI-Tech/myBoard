@@ -25,6 +25,14 @@ targets:
       - path: Generated/myboard_ffi.swift
         optional: true
         group: Generated
+    dependencies:
+      - target: MyBoardWidgets   # built and embedded in the app
+    # The App Group the widgets share with the app: computer names only (App/Shared.swift).
+    entitlements:
+      path: App/myBoard.entitlements
+      properties:
+        com.apple.security.application-groups:
+          - group.org.myai.myboard
     preBuildScripts:
       - name: Build the Rust core
         script: '"$SRCROOT/build-core.sh"'
@@ -75,6 +83,32 @@ targets:
           - UIInterfaceOrientationPortraitUpsideDown
           - UIInterfaceOrientationLandscapeLeft
           - UIInterfaceOrientationLandscapeRight
+  # The Home Screen widgets: the computer switcher and the trackpad button (Widgets/).
+  MyBoardWidgets:
+    type: app-extension
+    platform: iOS
+    sources:
+      - path: Widgets
+      - path: App/Shared.swift
+      - path: App/WidgetReload.swift
+    entitlements:
+      path: Widgets/MyBoardWidgets.entitlements
+      properties:
+        com.apple.security.application-groups:
+          - group.org.myai.myboard
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: org.myai.myboard.widgets
+        PRODUCT_NAME: MyBoardWidgets
+        TARGETED_DEVICE_FAMILY: "1,2"
+        MARKETING_VERSION: "0.1"
+        CURRENT_PROJECT_VERSION: "1"
+    info:
+      path: Widgets/Info.plist
+      properties:
+        CFBundleDisplayName: myBoard
+        NSExtension:
+          NSExtensionPointIdentifier: com.apple.widgetkit-extension
 schemes:
   myBoard:
     build:

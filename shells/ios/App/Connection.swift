@@ -89,8 +89,10 @@ final class Connection {
                 return nil
             }.sorted { $0.name < $1.name }
             guard socket == nil else { return }
-            // A computer we paired with before: connect by itself. Otherwise say we found one.
-            if let known = computers.first(where: { Keychain.key(for: $0.name) != nil }) {
+            // A computer we paired with before: connect by itself, the default one first.
+            // Otherwise say we found one.
+            let paired = computers.filter { Keychain.key(for: $0.name) != nil }
+            if let known = paired.first(where: { $0.name == Shared.defaultComputer }) ?? paired.first {
                 connect(known)
             } else if let first = computers.first {
                 status = .found(first.name)
@@ -129,8 +131,21 @@ final class Connection {
         open(computer) { link in try link.startPairing(code: code, phoneName: UIDevice.current.name) }
     }
 
-    /// Switch to another paired computer.
+    /// Connect to `name` (or the default computer), if it's paired and not already connected.
+    /// Called when the app opens from a widget, and whenever it comes back to the front: the
+    /// switcher widget may have changed the default meanwhile.
+    func useDefault(_ name: String? = nil) {
+        guard let name = name ?? Shared.defaultComputer, Keychain.key(for: name) != nil,
+              name != currentName else { return }
+        Shared.defaultComputer = name
+        // Not found on the network yet: the search connects to the default when it is.
+        if computers.contains(where: { $0.name == name }) { connect(named: name) }
+    }
+
+    /// Switch to another paired computer, and make it the default.
     func connect(named name: String) {
+        Shared.defaultComputer = name
+        WidgetReload.all()
         guard let c = computers.first(where: { $0.name == name }) else {
             status = .failed("\(name) isn't on this network right now.")
             return
@@ -211,7 +226,10 @@ final class Connection {
     private func handle(_ news: LinkNews) {
         // Write first: it may carry the sealed name, which must go before anything we send.
         if !news.write.isEmpty { write(news.write) }
-        if let key = news.pairedKey, let c = current { Keychain.save(key, for: c.name) }
+        if let key = news.pairedKey, let c = current {
+            Keychain.save(key, for: c.name)
+            Shared.defaultComputer = c.name // a newly paired computer becomes the default
+        }
         if news.opened, let c = current {
             status = .connected(c.name)
             startPings()

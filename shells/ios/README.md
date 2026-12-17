@@ -60,11 +60,20 @@ real phone for typing and pointing.
 | `App/Scanner.swift` | scans the computer's pairing QR code (VisionKit, on the phone) |
 | `App/Device.swift` | posture (which board), screen density, this phone's addresses |
 | `App/Keychain.swift` | keeps each computer's paired key, on this device only |
+| `App/Shared.swift` | what the widgets share with the app (an App Group): computer names and the default, never keys |
+| `Widgets/Widgets.swift` | the Home Screen widgets (own target): the computer switcher, and a trackpad button |
 | `App/BackPad.swift` | the back trackpad: the practice pad and the outer-screen routing |
 | `App/BackCamera.swift` | the camera the outer screen needs, its always-visible preview badge |
 | `Generated/` | written by `build-core.sh`; never committed |
 
 The Swift API (`Keyboard`, `Link`, `Event`, ...) is documented in `ffi/src/` in the repo root.
+
+## Widgets
+
+Two Home Screen widgets come with the app (the **MyBoardWidgets** target): **Computers**, to
+pick which paired computer myBoard connects to, and **Trackpad**, which opens myBoard as a
+trackpad for that computer. In Xcode, set your team on both targets; automatic signing then
+registers the App Group (`group.org.myai.myboard`) they share.
 
 ## Not done yet
 
