@@ -92,7 +92,8 @@ pub struct Arrangement {
     pub gap: Option<f64>,
     /// Trackpad areas in the free glass round the keys: `None` as the board file has it.
     pub trackpad: Option<bool>,
-    /// Keys narrower than full width (0.5 to 1); `None` is full width.
+    /// Keys narrower (down to 0.5) or wider (as far as the glass goes) than the board file
+    /// has them; `None` is as it has them.
     #[uniffi(default = None)]
     pub width: Option<f64>,
     /// The thumb-arc shape: each half bent round its thumb. `None` is flat.
@@ -511,7 +512,8 @@ impl State {
         let a = Arrangement {
             scale: a.scale.clamp(arrange::MIN_SCALE, 1.0),
             gap: a.gap.map(|gap| gap.min(MAX_GAP)),
-            width: a.width.map(|w| w.clamp(arrange::MIN_SCALE, 1.0)),
+            // The core stops it at the glass's edges (`arrange`); here only the narrowest.
+            width: a.width.map(|w| w.max(arrange::MIN_SCALE)),
             ..Arrangement::from(a)
         };
         self.arranged.insert(self.posture, a);

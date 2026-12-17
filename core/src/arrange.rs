@@ -22,6 +22,8 @@ use crate::dsl::Side;
 use crate::geometry::{Point, Rect};
 use crate::layout::{Layout, MIN_TRACKPAD, PlacedKey, Stick};
 
+/// Glass left beside the keys when they're made as wide as they go, points.
+const WIDEN_MARGIN: f64 = 8.0;
 /// The smallest a board may be made, as a share of its full size.
 pub const MIN_SCALE: f64 = 0.5;
 /// Space between the keys and a trackpad area, in key widths: wider than the reach of a tap
@@ -40,7 +42,7 @@ pub struct Arrangement {
     pub gap: Option<f64>,
     /// Dedicated trackpad areas round the keys: `None` as the board file has it.
     pub trackpad: Option<bool>,
-    /// Keys narrower (below 1) or back to full width, on top of `scale`: `None` is 1. On the
+    /// Keys narrower (down to [`MIN_SCALE`]) or wider (as far as the glass goes), on top of `scale`: `None` is 1. On the
     /// open Duo, where the halves can't move apart across the hinge, this is what G+H changes.
     pub width: Option<f64>,
     /// The thumb-arc shape: each half fanned round its thumb ([`fan`]). `None` is flat.
@@ -85,9 +87,18 @@ pub fn arrange(l: &Layout, area: Rect, board_has_trackpad: bool, a: &Arrangement
 
     // 2. Size, about the board's centre; across a hinge, each half about its hinge edge, so
     //    it stays hugging the hinge rather than sliding onto it.
-    let width = a.width.unwrap_or(1.0).clamp(MIN_SCALE, (1.0 / scale).max(MIN_SCALE));
     let all = bounds(&keys).unwrap_or_default();
     let side = |s| bounds_of(keys.iter().filter(|k| k.side == s));
+    // Wider only as far as the glass goes: each half to its own panel's outer edge across a
+    // hinge, or the whole board to the screen's edges.
+    let room = |space: f64, keys: f64| if keys > 0.0 { (space - WIDEN_MARGIN) / keys } else { 1.0 };
+    let widest = match (panel_hinge, l.hinge, side(Side::Left), side(Side::Right)) {
+        (true, Some(h), Some(lh), Some(rh)) => {
+            room(h.x - area.x, lh.width).min(room(area.max_x() - h.max_x(), rh.width))
+        }
+        _ => room(area.width, all.width),
+    };
+    let width = a.width.unwrap_or(1.0).clamp(MIN_SCALE, (widest / scale).max(MIN_SCALE));
     let pivot = |s: Side| match (panel_hinge, s, side(s)) {
         (true, Side::Left, Some(half)) => Point::new(half.max_x(), all.mid_y()),
         (true, Side::Right, Some(half)) => Point::new(half.x, all.mid_y()),
@@ -431,6 +442,12 @@ mod tests {
             assert!((nl.max_x() - left.max_x()).abs() < 1e-6 && (nr.x - right.x).abs() < 1e-6, "{a:?}");
             assert!(nl.width < left.width * 0.75 && nr.width < right.width * 0.75, "{a:?}");
         }
+        // Pulled apart: wider, out towards the outer edges, still hugging the hinge and on the glass.
+        let wide = arrange(&l, area, true, &Arrangement { width: Some(1.5), ..Arrangement::default() });
+        let (wl, wr) = (side(&wide, Side::Left), side(&wide, Side::Right));
+        assert!(wl.width > left.width * 1.1 && wr.width > right.width * 1.1, "wider: {} vs {}", wl.width, left.width);
+        assert!((wl.max_x() - left.max_x()).abs() < 1e-6 && (wr.x - right.x).abs() < 1e-6);
+        assert!(wl.x >= area.x && wr.max_x() <= area.max_x());
         let narrow = arrange(&l, area, true, &Arrangement { width: Some(0.7), ..Arrangement::default() });
         assert_eq!(side(&narrow, Side::Left).height, left.height, "width alone leaves the height");
     }
