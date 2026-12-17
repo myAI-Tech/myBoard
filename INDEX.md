@@ -73,7 +73,8 @@ built for iOS and its Swift API), `shells/ios/myBoard.xcodeproj` (from `project.
 | [`docs/APP_REVIEW.md`](docs/APP_REVIEW.md) | the App Store review note: why a keyboard uses the camera, where Pro features are |
 | [`docs/REAR_TRACKPAD.md`](docs/REAR_TRACKPAD.md) | the open Duo's back screen as a trackpad, and two-handed gestures |
 | [`docs/DEVICE_NOTES.md`](docs/DEVICE_NOTES.md) | what real hardware taught us (read before touching the apps) |
-| [`docs/BRIDGE.md`](docs/BRIDGE.md) | the optional USB dongle, and shipping the Mac app |
+| [`docs/EXTERNAL_DEVICES.md`](docs/EXTERNAL_DEVICES.md) | building a device that receives myBoard (a USB dongle, an ESP32, a Pi): the protocols and the rules |
+| [`docs/BRIDGE.md`](docs/BRIDGE.md) | shipping the Mac app, and the prototype's earlier dongle notes |
 
 ## How a key press travels
 
