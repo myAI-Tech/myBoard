@@ -12,7 +12,7 @@ phone app connects to anything that does. Nothing else here is built yet.
 
 The phone is the keyboard and trackpad. A **receiver** turns what it sends into typing and
 pointing on a **computer**. Today the only receiver is the Mac host app. An external device
-is a receiver that lives outside the computer and plugs into it as ordinary hardware, so
+is a receiver that sits outside the computer and plugs into it as ordinary hardware, so
 the computer needs no software and it works anywhere a USB keyboard does: Mac, Windows,
 Linux, an iPad, the login screen, even firmware setup screens.
 
@@ -53,22 +53,49 @@ myBoard's own pairing and encryption run on top of whichever link is used.
 
 Good fit: an nRF52840, an ESP32-S3, a Raspberry Pi Pico W / 2 W.
 
-## What arrives: the events
+## The messages, once paired
 
-Whatever the link, the device receives the same small set of events, in order:
+Once paired and connected, the phone and the device talk in a small, fixed set of messages,
+whatever the link. This set is the protocol a device implements: each message has one
+meaning, so any device can interpret it the same way. They are grouped by what they're for;
+a device supports the groups it needs and skips messages it doesn't know, so new ones can be
+added without breaking old devices.
 
-| Event | Means | A device should |
+**Session** (every device)
+
+| Message | Direction | Means | A device should |
+|---|---|---|---|
+| **Name** | phone to device | the phone's name, first thing after connecting | show it if it can |
+| **Ping** | both | still here | echo each one; end the connection after 10 s of silence |
+| **Capabilities** *(proposed)* | device to phone | which groups below it handles, its output (USB or Bluetooth), its firmware version | send it once, right after the name arrives |
+
+**Keyboard**
+
+| Message | Means | A device should |
 |---|---|---|
-| **Name** | the phone's name, first thing after connecting | show it if it can ("Connected to ...") |
-| **Key** down / up | a USB HID usage (keyboard page 0x07) and the modifiers held | press or release that usage |
-| **Pointer** | move by (dx, dy) points, +y down | move the mouse, in steps it can send |
+| **Key** down / up | a USB HID usage (keyboard page 0x07) and the modifiers held (Control, Shift, Option/Alt, Command/GUI) | press or release that usage; USB devices forward it almost unchanged |
+| **Lamps** *(proposed, device to phone)* | Caps Lock and other LEDs the computer turned on | send whenever they change, so the phone's Shift lamp matches |
+
+**Pointer**
+
+| Message | Means | A device should |
+|---|---|---|
+| **Pointer** | move by (dx, dy) points, +y down, already smoothed and accelerated by the phone | move the mouse, in steps it can send |
 | **Button** down / up | left, right or middle | press or release it |
 | **Scroll** | (dx, dy) points, natural direction | turn into wheel and pan steps (about 1 per 20 points) |
-| **Swipe** | 2 to 5 fingers, left, right, up or down | send that computer's hotkey for it (on a Mac, Control + arrow) or ignore it |
-| **Ping** | still here | echo it |
 
-Keys already arrive as USB HID usages, so a USB device forwards them almost unchanged. A device
-that doesn't know an event skips it: new events are added without breaking old devices.
+**Gestures**
+
+| Message | Means | A device should |
+|---|---|---|
+| **Swipe** | 2 to 5 fingers, left, right, up or down (what the fingers did, not what it should do) | send the computer's own shortcut for it, set on the device (on a Mac, Control + arrow switches desktops) or ignore it |
+
+**Why gestures are described, not translated.** Only the receiver knows which computer it is
+plugged into, so the phone says what the fingers did and the receiver decides what that
+means there. A device that can't tell (most USB devices can't) lets the person pick the
+computer type once, in the phone app, which sends the choice with Capabilities' answer.
+
+The exact bytes of each message are in [`core/src/protocol.rs`](../core/src/protocol.rs).
 
 ## Output protocols: device to computer
 
@@ -80,8 +107,7 @@ and horizontal pan.
 - **Keyboard:** keep the modifier byte and up to 6 held usages (6-key rollover); send a
   report on every change.
 - **Mouse:** buttons, X, Y, wheel, pan. Split large moves into steps of ±127.
-- **Caps Lock:** read the computer's LED report, so the phone's Shift lamp can match (a
-  later event will carry it back).
+- **Lamps:** read the computer's LED report and send it back as **Lamps**.
 - **Wake:** ask for USB remote wakeup, so a key press wakes a sleeping computer, as a real
   keyboard does.
 
@@ -139,13 +165,13 @@ Noise setup it uses. `core/tests/protocol.rs` pins the event bytes; matching tes
 pairing and the handshake are still to be published, and are the first thing an
 implementation in another language needs.
 
-**Say what you are.** A device should announce what it supports (link, output, firmware
-version), so the phone can show it properly. For Network devices this will be a Bonjour TXT
-record; the fields are still to be decided, with the first device that needs them.
+**Say what you are.** A device announces what it supports in **Capabilities**, once
+connected, so the phone only offers what will work (no swipes on a device that ignores them).
 
 ## Open questions
 
 - The BLE GATT service and how the phone app finds and connects to it.
 - Test values for pairing and the handshake, for implementations in other languages.
-- An event back from the device to the phone (Caps Lock, "USB not connected").
+- The exact contents of **Capabilities** and **Lamps**, and the phone's answer (the computer
+  type for gestures).
 - Whether a device can hold more than one computer (several USB ports, or switching).
