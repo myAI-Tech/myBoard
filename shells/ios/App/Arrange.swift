@@ -167,11 +167,12 @@ struct ArrangeOutline: View {
     let model: KeyboardModel
 
     var body: some View {
-        let board = model.picture.board.rect
+        // Just outside the keys, but kept on the glass: a full-size board reaches its edges.
+        let outline = model.picture.board.rect.insetBy(dx: -8, dy: -8).intersection(model.picture.area.rect)
         RoundedRectangle(cornerRadius: model.picture.pitch * 0.25)
             .strokeBorder(Color(model.look.accent), style: StrokeStyle(lineWidth: 1.5, dash: [6, 4]))
-            .frame(width: board.width + 16, height: board.height + 16)
-            .position(x: board.midX, y: board.midY)
+            .frame(width: max(0, outline.width), height: max(0, outline.height))
+            .position(x: outline.midX, y: outline.midY)
             .allowsHitTesting(false)
     }
 }

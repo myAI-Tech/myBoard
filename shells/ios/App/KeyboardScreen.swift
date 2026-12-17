@@ -16,6 +16,9 @@ struct KeyboardScreen: View {
     @State private var showBackPad = false
     @State private var showPairing = false
     @State private var isClosedDuo = false
+    /// The wider of the left and right safe-area insets (rounded corners, the camera): the top
+    /// bar's buttons keep out of it; the keys only avoid the real cutout.
+    @State private var sideInset: CGFloat = 0
 
     var body: some View {
         GeometryReader { proxy in
@@ -46,6 +49,10 @@ struct KeyboardScreen: View {
             .onChange(of: posture) { model.update(screen: screen, posture: posture) }
         }
         .ignoresSafeArea()
+        // Measured here, outside `ignoresSafeArea` (inside it's 0). Don't ask the UIKit window
+        // for it while drawing: that made SwiftUI drop part of the update, so Arrange showed
+        // its bar but the keys still typed.
+        .onGeometryChange(for: CGFloat.self) { max($0.safeAreaInsets.leading, $0.safeAreaInsets.trailing) } action: { sideInset = $0 }
         .statusBarHidden()
         // A swipe up from the bottom edge (typing on the bottom row, or the trackpad) mustn't
         // close the app: the system asks for a second swipe first, and the home bar hides.
@@ -120,7 +127,7 @@ struct KeyboardScreen: View {
         .lineLimit(1)
         .minimumScaleFactor(0.7)
         .foregroundStyle(Color(model.look.legend))
-        .padding(.horizontal, 16 + max(Self.sideInsets.left, Self.sideInsets.right))
+        .padding(.horizontal, 16 + sideInset)
         .place(model.picture.bar.rect)
         .background(Color(model.look.bar).place(model.picture.bar.rect))
     }
@@ -144,13 +151,6 @@ struct KeyboardScreen: View {
             Button(model.connection.paused ? "Resume" : "Pause") { model.connection.paused.toggle() }
             Button("Arrange") { model.arranging = true }
         }
-    }
-
-    /// The window's left and right safe-area insets (rounded corners, the camera): the bar's
-    /// buttons keep out of them; the keys only avoid the real cutout.
-    private static var sideInsets: UIEdgeInsets {
-        let scenes = UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }
-        return scenes.first?.keyWindow?.safeAreaInsets ?? .zero
     }
 
     private var localNetworkOff: some View {
