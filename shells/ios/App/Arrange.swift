@@ -7,7 +7,7 @@
 //
 // The core does the arranging (`arrange.rs`): this file only turns gestures into an
 // `Arrangement` and saves it. One arrangement per posture (phone sideways, Duo open, ...),
-// kept in UserDefaults. It holds five numbers about the board's shape and nothing typed
+// kept in UserDefaults. It holds six numbers about the board's shape and nothing typed
 // (docs/PRIVACY.md, row 6).
 
 import SwiftUI
@@ -23,6 +23,7 @@ enum Arrangements {
         var scale, dx, dy: Double
         var gap: Double?
         var trackpad: Bool?
+        var width: Double?
     }
 
     private static func key(_ p: Posture) -> String { "arrangement.\(p)" }
@@ -30,20 +31,20 @@ enum Arrangements {
     static func load(_ p: Posture) -> Arrangement? {
         guard let data = UserDefaults.standard.data(forKey: key(p)),
               let s = try? JSONDecoder().decode(Saved.self, from: data) else { return nil }
-        return Arrangement(scale: s.scale, dx: s.dx, dy: s.dy, gap: s.gap, trackpad: s.trackpad)
+        return Arrangement(scale: s.scale, dx: s.dx, dy: s.dy, gap: s.gap, trackpad: s.trackpad, width: s.width)
     }
 
     /// `nil` forgets it: the board goes back to how its file has it.
     static func save(_ a: Arrangement?, for p: Posture) {
         guard let a else { return UserDefaults.standard.removeObject(forKey: key(p)) }
-        let s = Saved(scale: a.scale, dx: a.dx, dy: a.dy, gap: a.gap, trackpad: a.trackpad)
+        let s = Saved(scale: a.scale, dx: a.dx, dy: a.dy, gap: a.gap, trackpad: a.trackpad, width: a.width)
         UserDefaults.standard.set(try? JSONEncoder().encode(s), forKey: key(p))
     }
 }
 
 extension Arrangement {
     /// As the board file has it.
-    static let asDesigned = Arrangement(scale: 1, dx: 0, dy: 0, gap: nil, trackpad: nil)
+    static let asDesigned = Arrangement(scale: 1, dx: 0, dy: 0, gap: nil, trackpad: nil, width: nil)
 }
 
 /// Laid over the board while arranging, instead of the touch surface: one finger drags the

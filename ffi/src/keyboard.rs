@@ -92,6 +92,9 @@ pub struct Arrangement {
     pub gap: Option<f64>,
     /// Trackpad areas in the free glass round the keys: `None` as the board file has it.
     pub trackpad: Option<bool>,
+    /// Keys narrower than full width (0.5 to 1); `None` is full width.
+    #[uniffi(default = None)]
+    pub width: Option<f64>,
 }
 
 /// The widest the handles pull the halves apart, in key widths.
@@ -99,18 +102,18 @@ const MAX_GAP: f64 = 6.0;
 
 impl Arrangement {
     /// As the board file has it.
-    const DESIGNED: Arrangement = Arrangement { scale: 1.0, dx: 0.0, dy: 0.0, gap: None, trackpad: None };
+    const DESIGNED: Arrangement = Arrangement { scale: 1.0, dx: 0.0, dy: 0.0, gap: None, trackpad: None, width: None };
 }
 
 impl From<Arranged> for Arrangement {
     fn from(a: Arranged) -> Arrangement {
-        Arrangement { scale: a.scale, dx: a.dx, dy: a.dy, gap: a.gap, trackpad: a.trackpad }
+        Arrangement { scale: a.scale, dx: a.dx, dy: a.dy, gap: a.gap, trackpad: a.trackpad, width: a.width }
     }
 }
 
 impl From<Arrangement> for Arranged {
     fn from(a: Arrangement) -> Arranged {
-        Arranged { scale: a.scale, dx: a.dx, dy: a.dy, gap: a.gap, trackpad: a.trackpad }
+        Arranged { scale: a.scale, dx: a.dx, dy: a.dy, gap: a.gap, trackpad: a.trackpad, width: a.width }
     }
 }
 
@@ -411,7 +414,9 @@ impl State {
             right: at(right),
             from: Arrangement { gap: from.gap.or(arrange::halves_gap(l)), ..from }.into(),
             pitch: l.pitch,
+            board_width: l.board.width,
             board_height: l.board.height,
+            widen: l.hinge.is_some_and(|h| h.height > h.width),
         };
         let mut r = [left, right].into_iter().fold(Reaction::default(), |mut r, id| {
             let cancel = input::Event::Touch { id, phase: Phase::Cancelled, at: at(id), time, zone: Zone::Chrome };
@@ -445,6 +450,7 @@ impl State {
         let a = Arrangement {
             scale: a.scale.clamp(arrange::MIN_SCALE, 1.0),
             gap: a.gap.map(|gap| gap.min(MAX_GAP)),
+            width: a.width.map(|w| w.clamp(arrange::MIN_SCALE, 1.0)),
             ..Arrangement::from(a)
         };
         self.arranged.insert(self.posture, a);
@@ -706,7 +712,7 @@ mod tests {
         let k = phone();
         let before = k.picture();
         assert!(before.gap.unwrap() < 1e-6, "the sideways board is one seamless block");
-        let split = Arrangement { scale: 0.8, dx: 0.0, dy: 0.0, gap: Some(1.0), trackpad: Some(true) };
+        let split = Arrangement { scale: 0.8, dx: 0.0, dy: 0.0, gap: Some(1.0), trackpad: Some(true), width: None };
         k.set_arrangement(Posture::Slab, Some(split));
         let after = k.picture();
         assert!((after.gap.unwrap() - 1.0).abs() < 1e-6 && after.pitch < before.pitch);
