@@ -1,12 +1,14 @@
 //! # myboard-mac: the Mac side of myBoard
 //!
-//! Run it in Terminal. It waits on your local network for your phone, pairs with a 6-digit
-//! code the first time, then types and points for the phone.
+//! Run it in Terminal, or as the menu-bar app (`shells/macos`, which runs this program). It
+//! waits on your local network for your phone, pairs the first time (scan the QR code, or type
+//! the 6-digit code), then types and points for the phone.
 //!
 //! ```text
 //! cargo run -p myboard-mac            start (shows a pairing code if no phone is paired yet)
 //! cargo run -p myboard-mac -- pair    start and show a code to pair another phone
 //! cargo run -p myboard-mac -- forget  forget every paired phone
+//! myboard-mac --app                   for the menu-bar app: JSON lines out, commands in
 //! ```
 //!
 //! How it's built (pure core, thin shell):
@@ -15,6 +17,7 @@
 //! |---------------|--------------------------------------------------------------------|
 //! | `main.rs`     | this file: the network loop. Bytes in, `session` decides, act      |
 //! | `plan.rs`     | pure: an event from the phone -> what to post on the Mac            |
+//! | `notes.rs`    | pure: what to tell the person, as text or JSON (never anything typed)|
 //! | `store.rs`    | the paired phones' keys on disk (and nothing else)                 |
 //! | `mac.rs`      | macOS calls: CGEvent posting, the Accessibility check, Bonjour     |
 //! | `elsewhere.rs`| stand-ins for `mac.rs` so it builds and tests on other systems     |
@@ -22,6 +25,7 @@
 //! Every protocol and privacy rule lives in `myboard-core` (`session`, `privacy`): this program
 //! never sees a key press that wasn't sealed by a paired phone.
 
+mod notes;
 mod plan;
 mod store;
 
@@ -32,9 +36,11 @@ mod mac;
 mod mac;
 
 use myboard_core::pairing::{self, PairedKey, PairingCode};
+use myboard_core::pairlink::{self, PairLink};
 use myboard_core::privacy;
 use myboard_core::session::{HostOutput, HostSession};
-use std::io::{Read, Write};
+use notes::{Command, Note};
+use std::io::{BufRead, Read, Write};
 use std::net::{IpAddr, TcpListener, TcpStream};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
@@ -52,61 +58,109 @@ struct Shared {
     code: Option<PairingCode>,
     /// Wrong codes so far (five replace the code).
     failures: u32,
+    /// What goes in the QR code besides the code: this Mac's name and addresses.
+    name: String,
+    addresses: Vec<String>,
+    /// Talking to the menu-bar app (JSON lines) rather than a person in Terminal.
+    app: bool,
 }
 
 fn main() {
-    match std::env::args().nth(1).as_deref() {
-        None => run(false),
-        Some("pair") => run(true),
-        Some("forget") => match store::forget() {
+    let args: Vec<String> = std::env::args().skip(1).collect();
+    let app = args.iter().any(|a| a == "--app");
+    let rest: Vec<&str> = args.iter().map(String::as_str).filter(|a| *a != "--app").collect();
+    match rest.as_slice() {
+        [] => run(false, app),
+        ["pair"] => run(true, app),
+        ["forget"] => match store::forget() {
             Ok(()) => println!("Forgot every paired phone. Run myboard-mac again to pair."),
             Err(e) => eprintln!("Couldn't forget the paired phones: {e}"),
         },
-        Some(_) => println!("Usage: myboard-mac [pair | forget]"),
+        _ => println!("Usage: myboard-mac [pair | forget] [--app]"),
     }
 }
 
+/// Prints a note: as text, or as a JSON line for the menu-bar app.
+fn say(app: bool, note: &Note) {
+    println!("{}", if app { notes::json(note) } else { notes::text(note) });
+    let _ = std::io::stdout().flush();
+}
+
 /// Starts the host: checks permission, listens, announces itself, serves each phone.
-fn run(pair_now: bool) {
-    let keys = store::load();
-    let code = (pair_now || keys.is_empty()).then(new_code);
-    let shared = Arc::new(Mutex::new(Shared { keys, code, failures: 0 }));
-
-    println!("myBoard for Mac");
-    report_permission();
-
+fn run(pair_now: bool, app: bool) {
     let listener = match listen() {
         Ok(l) => l,
-        Err(e) => return eprintln!("Couldn't open a network port: {e}"),
+        Err(e) => return say(app, &Note::Problem(format!("Couldn't open a network port: {e}"))),
     };
     let port = listener.local_addr().map(|a| a.port()).unwrap_or(PORT);
-    match mac::advertise(port) {
-        Ok(()) => println!("Your phone will find this computer on the local network."),
-        Err(_) => println!("Bonjour isn't available; connect by address."),
-    }
-    for address in own_addresses().iter().filter(|a| a.is_ipv4() && !a.is_loopback()) {
-        println!("Or connect by address: {address}:{port}");
-    }
-    if let Some(code) = shared.lock().unwrap().code {
-        println!("\nPairing code: {code}  (type it on your phone)\n");
-    }
+    let name = mac::computer_name();
+    let addresses: Vec<String> =
+        own_addresses().iter().filter(|a| a.is_ipv4() && !a.is_loopback()).map(|a| format!("{a}:{port}")).collect();
+    let keys = store::load();
+    let code = (pair_now || keys.is_empty()).then(new_code);
+    let shared = Arc::new(Mutex::new(Shared { keys, code, failures: 0, name: name.clone(), addresses, app }));
 
+    if !app {
+        println!("myBoard for Mac");
+    }
+    if !mac::can_type() {
+        mac::ask_to_type();
+    }
+    say(app, &Note::CanType(mac::can_type()));
+    if mac::advertise(&name, port).is_err() {
+        say(app, &Note::NoBonjour);
+    }
+    shared.lock().unwrap().addresses.iter().for_each(|a| say(app, &Note::Address(a.clone())));
+    show_code(&shared.lock().unwrap());
+
+    if app {
+        let shared = Arc::clone(&shared);
+        std::thread::spawn(move || listen_to_app(&shared));
+    }
     for stream in listener.incoming().flatten() {
         let shared = Arc::clone(&shared);
         std::thread::spawn(move || serve(stream, &shared));
     }
 }
 
-/// Says whether this Mac lets us type, and how to fix it if not.
-fn report_permission() {
-    if mac::can_type() {
-        println!("Can type: yes");
-    } else {
-        mac::ask_to_type();
-        println!("Can type: no");
-        println!("  Allow it in System Settings > Privacy & Security > Accessibility (for the app");
-        println!("  you run this from, such as Terminal). It's checked on every key: no restart needed.");
+/// Shows the pairing code, if there is one: the code and its link, and in Terminal the QR
+/// code itself (the menu-bar app draws its own).
+fn show_code(s: &Shared) {
+    let Some(code) = s.code else { return };
+    let link = pairlink::link(&PairLink { code, name: s.name.clone(), addresses: s.addresses.clone() });
+    if !s.app
+        && let Ok(qr) = qrcode::QrCode::new(&link)
+    {
+        use qrcode::render::unicode::Dense1x2;
+        // Light on dark, as terminals usually are.
+        println!("{}", qr.render::<Dense1x2>().dark_color(Dense1x2::Light).light_color(Dense1x2::Dark).build());
     }
+    say(s.app, &Note::Code { code: code.digits(), link });
+}
+
+/// Commands from the menu-bar app, one per line, until it closes our input.
+fn listen_to_app(shared: &Mutex<Shared>) {
+    for line in std::io::stdin().lock().lines().map_while(Result::ok) {
+        let mut s = shared.lock().unwrap();
+        match notes::command(&line) {
+            Some(Command::Pair) => {
+                s.code = Some(new_code());
+                s.failures = 0;
+                show_code(&s);
+            }
+            Some(Command::StopPairing) => s.code = None,
+            Some(Command::Forget) => match store::forget() {
+                Ok(()) => {
+                    s.keys.clear();
+                    say(true, &Note::Forgot);
+                }
+                Err(e) => say(true, &Note::Problem(format!("Couldn't forget the paired phones: {e}"))),
+            },
+            None => {}
+        }
+    }
+    // The app went away: so do we.
+    std::process::exit(0);
 }
 
 /// Listens on all addresses (IPv6 and IPv4), on `PORT` if it's free.
@@ -139,6 +193,7 @@ fn serve(mut stream: TcpStream, shared: &Mutex<Shared>) {
     if !local {
         return eprintln!("Refused a connection from outside the local network.");
     }
+    let app = shared.lock().unwrap().app;
     let _ = stream.set_nodelay(true); // send each frame at once
     let _ = stream.set_read_timeout(Some(SILENCE));
 
@@ -169,8 +224,8 @@ fn serve(mut stream: TcpStream, shared: &Mutex<Shared>) {
                 }
                 HostOutput::Paired(key) => paired(shared, key),
                 HostOutput::WrongCode => wrong_code(shared),
-                HostOutput::Opened(_) => println!("A paired phone connected."),
-                HostOutput::Named(name) => println!("Connected to {name}."),
+                HostOutput::Opened(_) => {}
+                HostOutput::Named(name) => say(app, &Note::Connected(name)),
                 HostOutput::Input(event) => {
                     // Checked every time, so granting access mid-session just works.
                     if mac::can_type() {
@@ -180,10 +235,10 @@ fn serve(mut stream: TcpStream, shared: &Mutex<Shared>) {
                         posts.into_iter().for_each(mac::post);
                     } else if !warned {
                         warned = true;
-                        println!("The phone is typing, but this Mac doesn't allow it yet (see Accessibility above).");
+                        say(app, &Note::NeedsAccess);
                     }
                 }
-                HostOutput::Ended(why) => println!("Disconnected: {why}"),
+                HostOutput::Ended(why) => say(app, &Note::Disconnected(why.to_string())),
             }
         }
         if session.ended().is_some() {
@@ -191,7 +246,7 @@ fn serve(mut stream: TcpStream, shared: &Mutex<Shared>) {
         }
     }
     if session.is_open() {
-        println!("Disconnected.");
+        say(app, &Note::Disconnected("The connection closed.".into()));
     }
 }
 
@@ -202,8 +257,8 @@ fn paired(shared: &Mutex<Shared>, key: PairedKey) {
     s.code = None;
     s.failures = 0;
     match store::save(&s.keys) {
-        Ok(()) => println!("Paired. This phone will connect without a code from now on."),
-        Err(e) => eprintln!("Paired, but couldn't save the key ({e}): you'll pair again next time."),
+        Ok(()) => say(s.app, &Note::Paired),
+        Err(e) => say(s.app, &Note::Problem(format!("Paired, but couldn't save the key ({e}): pair again next time."))),
     }
 }
 
@@ -213,10 +268,10 @@ fn wrong_code(shared: &Mutex<Shared>) {
     let (failures, replace) = pairing::after_wrong_code(s.failures);
     s.failures = failures;
     if replace {
-        let code = new_code();
-        s.code = Some(code);
-        println!("Too many wrong codes. New pairing code: {code}");
+        s.code = Some(new_code());
+        say(s.app, &Note::TooManyTries);
+        show_code(&s);
     } else {
-        println!("A phone typed the wrong code ({failures} of {} tries).", pairing::MAX_TRIES);
+        say(s.app, &Note::WrongCode { tries: failures, max: pairing::MAX_TRIES });
     }
 }

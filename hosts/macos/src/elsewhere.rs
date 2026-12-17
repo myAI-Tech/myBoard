@@ -22,6 +22,11 @@ pub fn screens() -> Bounds {
 pub fn post(_: Post) {}
 
 /// No Bonjour here: phones connect by address.
-pub fn advertise(_port: u16) -> Result<(), i32> {
+pub fn advertise(_name: &str, _port: u16) -> Result<(), i32> {
     Err(-1)
+}
+
+/// This computer's name, from the usual environment variables.
+pub fn computer_name() -> String {
+    std::env::var("HOSTNAME").or_else(|_| std::env::var("HOST")).unwrap_or_else(|_| "This computer".into())
 }

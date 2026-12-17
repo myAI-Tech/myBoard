@@ -1,7 +1,9 @@
-// PairSheet.swift: pair with a computer by typing the 6-digit code it shows.
+// PairSheet.swift: pair with a computer, or switch between the ones you've paired.
 //
-// The code is checked by the core (SPAKE2): it never crosses the network, and a wrong one is
-// refused by the computer. Networks that block Bonjour can use the computer's address instead.
+// Pair by scanning the QR code the computer shows (Scanner.swift) or by typing its 6-digit
+// code. Either way the code is checked by the core (SPAKE2): it never crosses the network,
+// and a wrong one is refused by the computer. A scan only fills in the form: you tap Pair.
+// Networks that block Bonjour can use the computer's address instead.
 
 import SwiftUI
 
@@ -11,12 +13,23 @@ struct PairSheet: View {
     @State private var code = ""
     @State private var address = ""
     @State private var chosen: String?
+    @State private var scanning = false
+    /// Bumped to re-read the paired list after forgetting one.
+    @State private var forgotten = 0
 
     private var codeOK: Bool { isPairingCode(text: code) }
 
     var body: some View {
         NavigationStack {
             Form {
+                pairedComputers
+                Section {
+                    if Scanner.isAvailable {
+                        Button { scanning = true } label: { Label("Scan the QR code", systemImage: "qrcode.viewfinder") }
+                    }
+                } footer: {
+                    Text("Start myBoard on your computer: it shows a QR code and a 6-digit code.")
+                }
                 Section("Computers on your network") {
                     if connection.computers.isEmpty {
                         Text("Looking… Start myBoard on your computer.").foregroundStyle(.secondary)
@@ -45,21 +58,85 @@ struct PairSheet: View {
                     Button("Disconnect", role: .destructive) { connection.disconnect(); dismiss() }
                 }
             }
-            .navigationTitle("Pair")
+            .navigationTitle("Computers")
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() } }
                 ToolbarItem(placement: .confirmationAction) {
-                    Button("Pair") {
-                        if !address.isEmpty {
-                            connection.pair(address: address, code: code)
-                        } else if let c = connection.computers.first(where: { $0.name == chosen }) ?? connection.computers.first {
-                            connection.pair(c, code: code)
-                        }
-                        dismiss()
-                    }
-                    .disabled(!codeOK || (address.isEmpty && connection.computers.isEmpty))
+                    Button("Pair") { pair() }
+                        .disabled(!codeOK || (address.isEmpty && connection.computers.isEmpty))
+                }
+            }
+            .sheet(isPresented: $scanning) {
+                Scanner { link in
+                    scanning = false
+                    fill(link)
+                }
+                .ignoresSafeArea()
+            }
+            .onAppear {
+                // Opened by a pairing link from outside the app: fill it in, don't pair yet.
+                if let link = connection.offered {
+                    connection.offered = nil
+                    fill(link)
                 }
             }
         }
+    }
+
+    /// Computers this phone already has a key for: tap to switch, swipe to forget.
+    @ViewBuilder private var pairedComputers: some View {
+        let names = connection.paired
+        if !names.isEmpty {
+            Section("Paired computers") {
+                ForEach(names, id: \.self) { name in
+                    let here = connection.computers.contains { $0.name == name }
+                    Button {
+                        connection.connect(named: name)
+                        dismiss()
+                    } label: {
+                        HStack {
+                            Label(name, systemImage: "desktopcomputer")
+                            Spacer()
+                            if connection.currentName == name {
+                                Image(systemName: "checkmark").foregroundStyle(.tint)
+                            } else if !here {
+                                Text("not nearby").font(.caption).foregroundStyle(.secondary)
+                            }
+                        }
+                    }
+                    .disabled(!here)
+                    .swipeActions {
+                        Button("Forget", role: .destructive) {
+                            Keychain.forget(name)
+                            forgotten += 1
+                        }
+                    }
+                }
+            }
+            .id(forgotten)
+        }
+    }
+
+    /// What a scanned link says, filled into the form.
+    private func fill(_ link: PairLink) {
+        code = link.code
+        chosen = link.name
+        // Not on the network by name: fall back to the link's address.
+        if !connection.computers.contains(where: { $0.name == link.name }) {
+            address = link.addresses.first ?? ""
+        }
+        pendingName = link.name
+    }
+
+    /// The computer's name from a scanned link, kept with the key when pairing by address.
+    @State private var pendingName: String?
+
+    private func pair() {
+        if !address.isEmpty {
+            connection.pair(address: address, code: code, name: pendingName)
+        } else if let c = connection.computers.first(where: { $0.name == chosen }) ?? connection.computers.first {
+            connection.pair(c, code: code)
+        }
+        dismiss()
     }
 }

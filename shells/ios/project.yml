@@ -58,6 +58,12 @@ targets:
         # Only for the back trackpad, and only when you switch it on: iOS lends apps the Duo's
         # outer screen while their camera is running (see App/BackCamera.swift).
         NSCameraUsageDescription: "myBoard uses the camera for two things: the rear trackpad on an open iPhone Duo (iOS lends an app the outer screen only while its camera is running) and scanning the pairing code on your computer. It runs at the lowest resolution and frame rate, shows a live preview the whole time, and records, saves and sends nothing."
+        # myboard://pair links: the system Camera app scans the computer's QR code and opens
+        # myBoard with the pairing sheet filled in (core/src/pairlink.rs).
+        CFBundleURLTypes:
+          - CFBundleURLName: org.myai.myboard.pair
+            CFBundleURLSchemes:
+              - myboard
         UIApplicationSceneManifest:
           UIApplicationSupportsMultipleScenes: false
         UISupportedInterfaceOrientations:

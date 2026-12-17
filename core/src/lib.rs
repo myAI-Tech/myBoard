@@ -20,6 +20,7 @@
 //! | [`gestures`] | reads `style/gestures.toml`: what each two-handed spread does        |
 //! | [`protocol`] | the wire format between phone and host, as bytes                     |
 //! | [`pairing`]  | 6-digit code -> a strong key both ends keep (SPAKE2)                 |
+//! | [`pairlink`] | the link in the computer's QR code: code, name, addresses           |
 //! | [`channel`]  | the encrypted link on that key (Noise handshake, sealed frames)      |
 //! | [`privacy`]  | local-network check, log redaction, what may arrive unencrypted      |
 //! | [`session`]  | one whole connection, phone side and host side, as state machines    |
@@ -41,6 +42,7 @@ pub mod input;
 pub mod keys;
 pub mod layout;
 pub mod pairing;
+pub mod pairlink;
 pub mod privacy;
 pub mod protocol;
 pub mod reach;
