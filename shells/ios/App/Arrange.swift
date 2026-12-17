@@ -104,7 +104,11 @@ struct ArrangeSurface: UIViewRepresentable {
             }
             if draggingStick {
                 if [.began, .changed].contains(g.state) {
-                    model.arrange(with: { $0.stick = true; $0.stickX = at.x; $0.stickY = at.y })
+                    // Saved as shares of the glass, so it stays put when the screen turns.
+                    let area = model.picture.area.rect
+                    guard area.width > 0, area.height > 0 else { return }
+                    let (x, y) = ((at.x - area.minX) / area.width, (at.y - area.minY) / area.height)
+                    model.arrange(with: { $0.stick = true; $0.stickX = x; $0.stickY = y })
                 } else {
                     draggingStick = false
                 }
@@ -179,27 +183,34 @@ struct ArrangeBar: View {
 
     var body: some View {
         let pic = model.picture
-        HStack(spacing: 18) {
+        // The switches live in one menu, so the bar fits upright as well as sideways.
+        HStack(spacing: 16) {
             Text("Drag to move, pinch to resize").foregroundStyle(.secondary)
-            Spacer()
-            // A board in one block has no halves to split.
-            if let gap = pic.gap {
-                Button(gap > 0.25 ? "Join" : "Split") { model.arrange(with: { $0.gap = gap > 0.25 ? 0 : 1 }) }
+                .lineLimit(1).minimumScaleFactor(0.6)
+            Spacer(minLength: 4)
+            Menu {
+                // A board in one block has no halves to split.
+                if let gap = pic.gap {
+                    Button(gap > 0.25 ? "Join halves" : "Split halves") {
+                        model.arrange(with: { $0.gap = gap > 0.25 ? 0 : 1 })
+                    }
+                }
+                Toggle("Thumb arc", isOn: Binding(
+                    get: { model.arrangement.fan ?? false },
+                    set: { on in model.arrange(with: { $0.fan = on ? true : nil }) }))
+                Toggle("Pointing stick", isOn: Binding(
+                    get: { model.picture.stick != nil },
+                    set: { on in model.arrange(with: { $0.stick = on }) }))
+                Toggle("Trackpad areas", isOn: Binding(
+                    get: { model.arrangement.trackpad ?? !model.picture.trackpad.isEmpty },
+                    set: { on in model.arrange(with: { $0.trackpad = on }) }))
+                Divider()
+                Button("Reset", role: .destructive) { model.resetArrangement() }
+            } label: {
+                Label("Shape", systemImage: "slider.horizontal.3")
             }
-            Toggle("Thumb arc", isOn: Binding(
-                get: { model.arrangement.fan ?? false },
-                set: { on in model.arrange(with: { $0.fan = on ? true : nil }) }))
-                .fixedSize()
-            Toggle("Stick", isOn: Binding(
-                get: { model.picture.stick != nil },
-                set: { on in model.arrange(with: { $0.stick = on }) }))
-                .fixedSize()
-            Toggle("Trackpad areas", isOn: Binding(
-                get: { model.arrangement.trackpad ?? !model.picture.trackpad.isEmpty },
-                set: { on in model.arrange(with: { $0.trackpad = on }) }))
-                .fixedSize()
-            Button("Reset") { model.resetArrangement() }
-            Button("Done") { model.arranging = false }.bold()
+            .fixedSize()
+            Button("Done") { model.arranging = false }.bold().fixedSize()
         }
     }
 }
