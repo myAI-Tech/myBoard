@@ -9,6 +9,8 @@
 //! **Keyboard mode.** A finger down on a key sends key-down; lifting it sends key-up. Any
 //! number of keys at once (rollover). Modifiers stay held while pressed. A quick double tap on
 //! Shift locks caps. A held key repeats. Sym and Num switch layers (from the board file).
+//! The space bar is the exception: it types when it lifts, because holding it still for a
+//! moment turns the keys into a trackpad (as on iPhone), and then it types nothing.
 //!
 //! **Trackpad mode.** A finger that starts off the keys and travels past the drag threshold
 //! flips the whole surface into the trackpad (so do two fingers dragging together on keys).
@@ -85,6 +87,8 @@ pub struct Tuning {
     pub double_tap_time: f64,
     /// Points on the host per point of finger travel, moving slowly.
     pub pointer_gain: f64,
+    /// Seconds the space bar is held before the keys become a trackpad.
+    pub hold_to_trackpad: f64,
     /// How much faster quick flicks go (0 none, 1 normal, 2 a lot).
     pub acceleration: f64,
     /// The finger speed (points per second) halfway up the acceleration curve.
@@ -101,6 +105,7 @@ impl Default for Tuning {
             tap_time: 0.25,
             double_tap_time: 0.35,
             pointer_gain: 1.6,
+            hold_to_trackpad: 0.5,
             acceleration: 1.0,
             acceleration_knee: 700.0,
         }
@@ -126,6 +131,9 @@ enum Finger {
     /// Holding a key. `sent` is the key actually sent after layers; `add_shift` when the layer
     /// needs Shift (`?` is Shift + `/`). `start`/`last` spot a two-finger drag on keys.
     Key { key: KeyId, sent: KeyId, add_shift: bool, down_at: f64, last_repeat: f64, start: Point, last: Point },
+    /// On the space bar. It types when it lifts; held still for `hold_to_trackpad` it turns
+    /// the keys into a trackpad instead (as holding the space bar does on iPhone).
+    Space { down_at: f64, start: Point, last: Point },
     /// Off the keys, not moved far enough yet to decide.
     Pending { start: Point, zone: Zone, time: f64 },
     /// Moving the pointer (or one of two scrolling fingers).
@@ -241,6 +249,7 @@ impl InputState {
             .values()
             .filter_map(|f| match f {
                 Finger::Key { key, .. } => Some(*key),
+                Finger::Space { .. } => Some(KeyId::Space),
                 _ => None,
             })
             .collect()
@@ -374,11 +383,33 @@ impl InputState {
                 *last_repeat = t;
             }
         }
+        // The space bar held still long enough: the keys become a trackpad, that finger the
+        // pointer finger. (It didn't type: the space bar types when it lifts.)
+        let space_held: Vec<(u32, Point)> = self
+            .fingers
+            .iter()
+            .filter_map(|(&id, f)| match *f {
+                Finger::Space { down_at, start, last }
+                    if t - down_at >= tuning.hold_to_trackpad
+                        && last.distance(start) <= tuning.drag_threshold * 2.0 =>
+                {
+                    Some((id, last))
+                }
+                _ => None,
+            })
+            .collect();
+        let became_trackpad = !space_held.is_empty();
+        for (id, last) in space_held {
+            self.fingers.insert(id, Finger::Pointer { last, start: last, time: t, moved: true });
+            self.auto_trackpad = true;
+            self.last_pointer_time = t;
+        }
         // Idle: auto-trackpad goes back to keys.
         if self.auto_trackpad && !self.has_pointer_fingers() && t - self.last_pointer_time >= tuning.idle_delay {
             self.auto_trackpad = false;
         }
-        due.into_iter().map(|(_, u, m)| key_msg(u, m, true)).collect()
+        let repeats = due.into_iter().map(|(_, u, m)| key_msg(u, m, true));
+        repeats.chain(became_trackpad.then_some(Output::Haptic)).collect()
     }
 
     fn begin(&mut self, id: u32, p: Point, t: f64, zone: Zone, layers: &Layers) -> Vec<Output> {
@@ -400,6 +431,10 @@ impl InputState {
             return Vec::new();
         }
         match zone {
+            Zone::Key(KeyId::Space) => {
+                self.fingers.insert(id, Finger::Space { down_at: t, start: p, last: p });
+                vec![Output::Haptic]
+            }
             Zone::Key(k) if k.is_layer_toggle() => {
                 if k == KeyId::Sym {
                     self.sym = !self.sym;
@@ -493,6 +528,10 @@ impl InputState {
                 self.last_pointer_time = t;
                 ups
             }
+            Finger::Space { down_at, start, .. } => {
+                self.fingers.insert(id, Finger::Space { down_at, start, last: p });
+                Vec::new()
+            }
             Finger::Ignored => Vec::new(),
         }
     }
@@ -515,6 +554,13 @@ impl InputState {
                 }
                 sent.usage().map_or_else(Vec::new, |u| vec![key_msg(u, mods, false)])
             }
+            // A space bar that didn't turn into the trackpad: type the space now.
+            Finger::Space { .. } if !cancelled => {
+                let (sent, add_shift) = self.layered(KeyId::Space, layers);
+                let mods = with_shift(self.modifiers(), add_shift);
+                sent.usage().map_or_else(Vec::new, |u| vec![key_msg(u, mods, true), key_msg(u, mods, false)])
+            }
+            Finger::Space { .. } => Vec::new(),
             Finger::Pending { zone, .. } => match zone {
                 // A tap that just missed a key types it.
                 Zone::Gap { nearest: Some(k) } if !cancelled && self.mode() == Mode::Keyboard => {
@@ -585,6 +631,33 @@ mod tests {
     use Phase::*;
     const SHIFT: Modifiers = Modifiers::SHIFT;
     const NONE: Modifiers = Modifiers::NONE;
+
+    #[test]
+    fn a_space_tap_types_when_it_lifts() {
+        let mut s = InputState::default();
+        let space = Zone::Key(KeyId::Space);
+        assert!(run(&mut s, touch(1, Began, 50.0, 50.0, 0.0, space)).is_empty(), "nothing yet");
+        assert!(run(&mut s, Event::Tick(0.1)).is_empty());
+        assert_eq!(
+            run(&mut s, touch(1, Ended, 50.0, 50.0, 0.12, space)),
+            [key(0x2C, Modifiers::NONE, true), key(0x2C, Modifiers::NONE, false)]
+        );
+    }
+
+    #[test]
+    fn holding_the_space_bar_turns_the_keys_into_a_trackpad() {
+        let mut s = InputState::default();
+        let space = Zone::Key(KeyId::Space);
+        run(&mut s, touch(1, Began, 50.0, 50.0, 0.0, space));
+        assert!(s.pressed().contains(&KeyId::Space), "drawn pressed while held");
+        assert!(run(&mut s, Event::Tick(0.6)).is_empty(), "no space, no repeat");
+        assert_eq!(s.mode(), Mode::Trackpad);
+        let moved = run(&mut s, touch(1, Moved, 70.0, 50.0, 0.65, space));
+        assert!(matches!(moved.as_slice(), [Message::Pointer { dx, .. }] if *dx > 0.0), "{moved:?}");
+        assert!(run(&mut s, touch(1, Ended, 70.0, 50.0, 0.7, space)).is_empty(), "no space, no click");
+        run(&mut s, Event::Tick(2.0));
+        assert_eq!(s.mode(), Mode::Keyboard, "back to keys once idle");
+    }
 
     #[test]
     fn keys_go_down_and_up_with_modifiers_and_rollover() {
