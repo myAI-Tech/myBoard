@@ -19,6 +19,11 @@
 //! moving drags. After the idle delay with no finger down it flips back to keys, unless
 //! Trackpad was chosen by hand.
 //!
+//! **The pointing stick.** A finger on the red ring round the camera (on boards with one)
+//! steers instead of dragging: roll it a little off where it landed and the pointer keeps
+//! moving that way every frame, faster the further it rolled, until it lifts. A quick tap
+//! clicks. It works in either mode and never flips the keys into the trackpad.
+//!
 //! Ported from Duo Keys' `InputModes.swift`.
 
 use crate::dsl::{LayerName, Layers};
@@ -93,6 +98,11 @@ pub struct Tuning {
     pub acceleration: f64,
     /// The finger speed (points per second) halfway up the acceleration curve.
     pub acceleration_knee: f64,
+    /// The pointing stick: a roll shorter than `stick_dead` points is a resting finger; at
+    /// `stick_full` points the pointer moves `stick_speed` host points a second.
+    pub stick_dead: f64,
+    pub stick_full: f64,
+    pub stick_speed: f64,
 }
 
 impl Default for Tuning {
@@ -108,6 +118,9 @@ impl Default for Tuning {
             hold_to_trackpad: 0.5,
             acceleration: 1.0,
             acceleration_knee: 700.0,
+            stick_dead: 1.5,
+            stick_full: 18.0,
+            stick_speed: 1400.0,
         }
     }
 }
@@ -138,6 +151,9 @@ enum Finger {
     Pending { start: Point, zone: Zone, time: f64 },
     /// Moving the pointer (or one of two scrolling fingers).
     Pointer { last: Point, start: Point, time: f64, moved: bool },
+    /// On the pointing stick: `origin` where it landed, `last` where it has rolled to, `tick`
+    /// the last frame it moved the pointer.
+    Stick { origin: Point, last: Point, down_at: f64, tick: f64, moved: bool },
     /// Holding a click button (drags when it moves).
     ClickButton { button: MouseButton, last: Point },
     /// Ignored until it lifts.
@@ -294,6 +310,19 @@ pub fn reduce(state: &InputState, event: &Event, layers: &Layers) -> (InputState
     (s, out)
 }
 
+/// One frame of the pointing stick: a finger rolled (`dx`, `dy`) points off where it landed,
+/// held for `dt` seconds. Speed grows with the roll's square (fine control near the middle,
+/// quick across the screen at full lean), and nothing moves inside the dead zone.
+pub fn stick_move(dx: f64, dy: f64, dt: f64, tuning: &Tuning) -> Option<Message> {
+    let lean = dx.hypot(dy);
+    if lean <= tuning.stick_dead {
+        return None;
+    }
+    let push = ((lean - tuning.stick_dead) / (tuning.stick_full - tuning.stick_dead)).min(1.5);
+    let step = tuning.stick_speed * push * push * dt.clamp(0.0, 1.0 / 20.0) / lean;
+    Some(Message::Pointer { dx: (dx * step) as f32, dy: (dy * step) as f32 })
+}
+
 /// Pointer motion with acceleration, for a finger movement of (dx, dy) over `dt` seconds. The
 /// gain rises smoothly from `pointer_gain` (slow) to `pointer_gain * (1 + 2.5 * acceleration)`
 /// (fast), halfway at `acceleration_knee` points per second.
@@ -408,8 +437,19 @@ impl InputState {
         if self.auto_trackpad && !self.has_pointer_fingers() && t - self.last_pointer_time >= tuning.idle_delay {
             self.auto_trackpad = false;
         }
+        // Fingers on the stick move the pointer every frame they're leaning.
+        let mut stick = Vec::new();
+        for f in self.fingers.values_mut() {
+            if let Finger::Stick { origin, last, tick, .. } = f {
+                stick.extend(stick_move(last.x - origin.x, last.y - origin.y, t - *tick, &tuning));
+                *tick = t;
+            }
+        }
+        if !stick.is_empty() {
+            self.last_pointer_time = t;
+        }
         let repeats = due.into_iter().map(|(_, u, m)| key_msg(u, m, true));
-        repeats.chain(became_trackpad.then_some(Output::Haptic)).collect()
+        repeats.chain(became_trackpad.then_some(Output::Haptic)).chain(stick.into_iter().map(Output::Send)).collect()
     }
 
     fn begin(&mut self, id: u32, p: Point, t: f64, zone: Zone, layers: &Layers) -> Vec<Output> {
@@ -422,6 +462,10 @@ impl InputState {
             Zone::Chrome => {
                 self.fingers.insert(id, Finger::Ignored);
                 return Vec::new();
+            }
+            Zone::Stick => {
+                self.fingers.insert(id, Finger::Stick { origin: p, last: p, down_at: t, tick: t, moved: false });
+                return vec![Output::Haptic];
             }
             _ => {}
         }
@@ -532,6 +576,11 @@ impl InputState {
                 self.fingers.insert(id, Finger::Space { down_at, start, last: p });
                 Vec::new()
             }
+            Finger::Stick { origin, down_at, tick, moved, .. } => {
+                let moved = moved || p.distance(origin) > threshold;
+                self.fingers.insert(id, Finger::Stick { origin, last: p, down_at, tick, moved });
+                Vec::new()
+            }
             Finger::Ignored => Vec::new(),
         }
     }
@@ -586,6 +635,11 @@ impl InputState {
                 self.last_pointer_time = t;
                 vec![button_msg(button, false)]
             }
+            // A quick tap on the stick clicks; a lean just stops.
+            Finger::Stick { down_at, moved, .. } if !cancelled && !moved && t - down_at < self.tuning.tap_time => {
+                vec![button_msg(MouseButton::Left, true), button_msg(MouseButton::Left, false)]
+            }
+            Finger::Stick { .. } => Vec::new(),
             Finger::Ignored => Vec::new(),
         }
     }
@@ -831,6 +885,45 @@ mod tests {
         assert_eq!(s.thumbs_off_keys(400.0), Thumbs { left: true, right: false });
         run(&mut s, touch(3, Began, 800.0, 380.0, 0.1, Zone::Gap { nearest: None }));
         assert_eq!(s.thumbs_off_keys(400.0), Thumbs { left: true, right: true });
+    }
+
+    #[test]
+    fn the_stick_steers_while_leaned_and_a_tap_on_it_clicks() {
+        let mut s = InputState::default();
+        let moved =
+            |s: &mut InputState, e| run(s, e).into_iter().filter(|m| matches!(m, Message::Pointer { .. })).count();
+        // Resting on it: no motion. Rolled right: the pointer goes right every frame, more
+        // the further it leans, until the finger lifts.
+        run(&mut s, touch(1, Phase::Began, 100.0, 100.0, 0.0, Zone::Stick));
+        assert_eq!(moved(&mut s, Event::Tick(0.016)), 0);
+        run(&mut s, touch(1, Phase::Moved, 106.0, 100.0, 0.02, Zone::Stick));
+        let small = run(&mut s, Event::Tick(0.036));
+        run(&mut s, touch(1, Phase::Moved, 116.0, 100.0, 0.04, Zone::Stick));
+        let big = run(&mut s, Event::Tick(0.056));
+        let dx = |m: &[Message]| match m.first() {
+            Some(Message::Pointer { dx, dy }) => {
+                assert_eq!(*dy, 0.0);
+                *dx
+            }
+            other => panic!("expected motion, got {other:?}"),
+        };
+        assert!(dx(&small) > 0.0 && dx(&big) > dx(&small) * 2.0);
+        assert!(
+            run(&mut s, touch(1, Phase::Ended, 116.0, 100.0, 0.06, Zone::Stick)).is_empty(),
+            "a lean doesn't click"
+        );
+        assert_eq!(moved(&mut s, Event::Tick(0.08)), 0);
+        assert_eq!(s.mode(), Mode::Keyboard, "the stick never flips the keys into the trackpad");
+        // A quick tap clicks.
+        run(&mut s, touch(2, Phase::Began, 100.0, 100.0, 1.0, Zone::Stick));
+        let tap = run(&mut s, touch(2, Phase::Ended, 100.0, 100.0, 1.1, Zone::Stick));
+        assert_eq!(
+            tap,
+            vec![
+                Message::Button { button: MouseButton::Left, down: true },
+                Message::Button { button: MouseButton::Left, down: false }
+            ]
+        );
     }
 
     #[test]

@@ -188,3 +188,23 @@ fn keys_fill_the_width_and_centre_vertically() {
     let room = 900.0 - area_top;
     assert!(((l.board.y - area_top) - (900.0 - l.board.max_y())).abs() < 1e-6 && l.board.height < room);
 }
+
+#[test]
+fn the_closed_duo_rings_its_camera_with_a_pointing_stick() {
+    // The stick sits on the camera the screen reports (here a 40 pt hole bottom right), the
+    // keys keep clear of it, and a touch on the ring lands on the stick, not a key.
+    let lib = Library::builtin();
+    let board = lib.board("duo-closed").unwrap();
+    let screen = Screen { size: DUO_CLOSED.size, points_per_mm: 6.0, hinge: None };
+    let camera = Rect::new(780.0 - 50.0, 360.0 - 50.0, 40.0, 40.0);
+    let l = layout::layout(board, &screen, &[camera]);
+    let stick = l.stick.expect("the closed Duo has a stick");
+    assert_eq!((stick.centre.x, stick.centre.y), (camera.mid_x(), camera.mid_y()));
+    assert!(stick.ring > 20.0 && stick.reach > stick.ring);
+    assert!(l.clear && l.keys.iter().all(|k| !k.rect.intersects(&stick.clear)));
+    let on_ring = myboard_core::geometry::Point::new(stick.centre.x - stick.ring, stick.centre.y);
+    assert_eq!(l.zone_at(on_ring), layout::Zone::Stick);
+    assert!(!l.cramped, "keys still at least 9 mm");
+    // Boards without one have none.
+    assert!(layout::layout(lib.board("split").unwrap(), &screen, &[camera]).stick.is_none());
+}
