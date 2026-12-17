@@ -162,6 +162,15 @@ These live in the host agents (not built yet). Each should be changeable in the 
 
 ## For the app (not the core)
 
+- **Camera permission.** The camera powers two things: back touch and back gestures (this
+  mode), and QR-code pairing. The app's Info.plist needs `NSCameraUsageDescription`, for
+  example: *"myBoard uses the camera to sense touches on the back of your device for the rear
+  trackpad, and to scan the pairing code on your computer. Nothing is recorded, stored or sent."*
+- **App Store review note.** Say plainly that the camera is used only while the rear trackpad
+  is on or a pairing code is being scanned, at the lowest resolution and frame rate, with no
+  frames recorded, stored or sent; and that back touch and back gestures are **Pro** (paid)
+  features, so reviewers know where to find them and that a purchase unlocks them.
+
 - **A home screen widget** that opens myBoard already connected to a chosen computer, and
   switches between paired computers in one tap. The widget only names computers and launches
   the app with one of them; it never shows or stores anything typed.
