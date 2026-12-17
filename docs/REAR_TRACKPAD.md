@@ -129,31 +129,42 @@ These live in the host agents (not built yet). Each should be changeable in the 
 - **Practice pad: works.** On the phone, top bar > **Back trackpad** opens a full-screen pad on
   the front that feeds the same reducer, unmirrored: point, click, scroll, swipe and two-handed
   spreads can all be tried and tuned there.
-- **The real back screen: only through the camera.** iOS 27.1 lends apps the outer screen
+- **The real back screen: works, through the camera.** iOS 27.1 lends apps the outer screen
   while the Duo is open only through `CameraCaptureAccessory`, which needs the app's camera
-  running with a live preview (Apple, developer forums: "the only way to use both inner and
-  outer displays at the same time"; touches on it work). Without it, iOS offers no extra
-  scene: the first device test registered nothing. So the test screen has a switch, *Use the
-  outer screen (turns the camera on)*: a small live preview sits in the top bar and the outer
-  screen becomes the trackpad (`shells/ios/App/BackCamera.swift`). This is an experiment: the
-  camera light stays on, and App Review may ask why a keyboard runs the camera.
+  running with a live preview. The test screen's switch turns the camera on, a small live
+  preview sits in the top bar, and the outer screen becomes the trackpad
+  (`shells/ios/App/BackCamera.swift`). The camera runs at its lowest preset and 15 frames a
+  second, and turns off after five minutes with no finger on the back.
 
-## What has to wait for the apps
+## What we learned on the device
 
-These can't be checked from the core; they're the first things to try on the device:
+- **The back only takes touches while the camera is on.** Tried with a debug build: the outer
+  surface responds to touch only while the camera is active. So this mode costs a running
+  camera. Keep it as cheap as possible: the lowest resolution and frame rate the device offers,
+  never recorded or kept, and off the moment the mode ends (battery and heat).
+- **The camera's other job is QR-code pairing**: the host shows a code, the phone scans it,
+  instead of typing six digits. Same rule: lowest resolution and frame rate, on only while
+  scanning.
+- **Many people hold the open device upside down** rather than screen-in-hand.
+  `RearConfig::upside_down` turns the back's motion half a circle; the front board needs the
+  same 180 degree turn from the app (its layout is the same, only rotated).
 
-1. **Does the phone's OS deliver touches on the outer screen while the Duo is open?** This
-   decides whether the mode is possible at all. The outer screen may show up as a second
-   screen or scene the app can claim, or be switched off when the hinge opens. The prototype
-   never tried it. If it isn't possible,
-   the core pieces still work for a phone-plus-tablet setup but this mode is shelved.
-2. How the back screen's coordinates turn when open (decides `mirror_x` / `mirror_y`).
-3. The grip margin in millimetres, and whether the default rest time feels right.
-4. Whether the `duo-thumbs` board should sit lower on the front (nearer the thumbs) rather than
+## Still to try on the device
+
+1. How the back's coordinates turn when open, held either way up (decides `mirror_x` /
+   `mirror_y`; `upside_down` is on top of those).
+2. The grip margin in millimetres, and whether the default rest time feels right.
+3. Whether the `duo-thumbs` board should sit lower on the front (nearer the thumbs) rather than
    centred: the DSL can't anchor a board to the bottom yet.
-5. Where thumbs rest off the keys on the `duo-thumbs` board, and whether that's comfortable
+4. Where thumbs rest off the keys on the `duo-thumbs` board, and whether that's comfortable
    while the other fingers spread on the back.
-6. A way into the mode: a top-bar toggle on the open Duo (`duo-open` to `duo-thumbs` and back).
+5. A way into the mode: a top-bar toggle on the open device (`duo-open` to `duo-thumbs` and back).
+
+## For the app (not the core)
+
+- **A home screen widget** that opens myBoard already connected to a chosen computer, and
+  switches between paired computers in one tap. The widget only names computers and launches
+  the app with one of them; it never shows or stores anything typed.
 
 ## Privacy
 

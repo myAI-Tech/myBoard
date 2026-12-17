@@ -53,6 +53,8 @@
 //! towards the back screen's left edge. `mirror_x` / `mirror_y` flip the motion so the pointer
 //! follows your hand. Which of them a given device needs is **unconfirmed** until measured on
 //! the device (it depends on how the back screen's coordinates turn with the hinge).
+//! `upside_down` turns everything half a circle for people who hold the device the other way
+//! up. Spreads and pinches need no flip: turning swaps the hands *and* their directions.
 
 use crate::geometry::{Point, Rect, Size};
 use crate::input::{Phase, Tuning, pointer_move};
@@ -70,6 +72,9 @@ pub struct RearConfig {
     /// Flip horizontal / vertical motion (see "Mirroring" above).
     pub mirror_x: bool,
     pub mirror_y: bool,
+    /// The device is held upside down (turned half a circle): flips both directions on top of
+    /// the mirroring. Many people hold the open device this way round.
+    pub upside_down: bool,
     /// Seconds a finger may sit still, with nothing decided, before it counts as resting.
     pub rest_time: f64,
     /// Average travel, points, that turns three or more fingers into a swipe.
@@ -85,6 +90,7 @@ impl RearConfig {
             area: Rect::from_size(size).inset(grip, grip),
             mirror_x: true,
             mirror_y: false,
+            upside_down: false,
             rest_time: 0.5,
             swipe_distance: 40.0,
         }
@@ -324,7 +330,8 @@ impl RearState {
     /// The motion of (dx, dy) as the person sees it from the front.
     fn mirrored(&self, dx: f64, dy: f64) -> (f64, f64) {
         let flip = |v: f64, on: bool| if on { -v } else { v };
-        (flip(dx, self.config.mirror_x), flip(dy, self.config.mirror_y))
+        let c = &self.config;
+        (flip(dx, c.mirror_x != c.upside_down), flip(dy, c.mirror_y != c.upside_down))
     }
 
     fn moved(&mut self, id: u32, p: Point, t: f64) -> Vec<RearOutput> {
@@ -564,6 +571,15 @@ mod tests {
         let mirrored = RearState::new(RearConfig { mirror_x: true, ..pad().config });
         let (_, sent) = run(mirrored, &[land(1, 1.0), slide(1, 30.0, 10.0, 5, 1.0)].concat());
         assert!(sent.iter().all(|m| matches!(m, Message::Pointer { dx, dy } if *dx < 0.0 && *dy > 0.0)), "{sent:?}");
+    }
+
+    #[test]
+    fn upside_down_turns_motion_half_a_circle_but_not_spreads() {
+        let flipped = RearState::new(RearConfig { upside_down: true, ..pad().config });
+        let (_, sent) = run(flipped.clone(), &[land(1, 1.0), slide(1, 30.0, 10.0, 5, 1.0)].concat());
+        assert!(sent.iter().all(|m| matches!(m, Message::Pointer { dx, dy } if *dx < 0.0 && *dy < 0.0)), "{sent:?}");
+        let (_, out) = run_all(flipped, &spread_script(2, -30.0, 1.0));
+        assert_eq!(out, vec![RearOutput::Spread(Spread { way: Way::In, per_hand: 2, thumbs: Thumbs::default() })]);
     }
 
     #[test]
