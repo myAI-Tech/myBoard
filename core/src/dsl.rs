@@ -268,6 +268,8 @@ pub struct Board {
     pub layers: Layers,
     /// The board whose layers this one starts from.
     pub inherits_layers: Option<String>,
+    /// A pointing stick ringed round the camera cutout (see [`crate::layout::Stick`]).
+    pub stick: bool,
 }
 
 impl Board {
@@ -311,6 +313,8 @@ struct RawBoard {
     #[serde(default)]
     unit: Unit,
     inherits_layers: Option<String>,
+    #[serde(default)]
+    stick: bool,
     #[serde(default, rename = "half")]
     halves: Vec<RawHalf>,
     #[serde(default, rename = "reserve")]
@@ -392,6 +396,7 @@ fn board_from_raw(raw: RawBoard) -> Result<Board, DslError> {
         halves,
         reserves,
         trackpad: raw.trackpad,
+        stick: raw.stick,
         layers,
         inherits_layers: raw.inherits_layers,
     })

@@ -5,6 +5,7 @@ columns = 6
 gap = 0.0                 # one block
 margin = 5                # points around the board: tight, so keys stay above 9 mm
 inherits_layers = "split"
+stick = true              # a pointing stick ringed round the camera (layout.rs `Stick`)
 
 [unit]
 max_mm = 19.0

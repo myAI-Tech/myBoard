@@ -113,6 +113,9 @@ pub fn arrange(l: &Layout, area: Rect, board_has_trackpad: bool, a: &Arrangement
 /// trackpad.
 const FAN_ACROSS: f64 = 0.85;
 const FAN_UP: f64 = 0.97;
+/// How far towards the full quarter-disc a half bends (0 flat, 1 the whole way). The whole way
+/// shrinks the far corner's keys (5, 6, T, Y) too much; this pulls them in but keeps them big.
+const FAN_BEND: f64 = 0.55;
 /// Keys are this share of their cell, so turned neighbours never touch.
 const FAN_KEY: f64 = 0.92;
 
@@ -133,7 +136,11 @@ fn fan(keys: &[PlacedKey], area: Rect, hinge: Option<Rect>, size: f64) -> Vec<Pl
     let panel_width = |s| if s == Side::Left { left_end - area.x } else { area.max_x() - right_start };
 
     // Square to quarter-disc: (x, y) in 0..1 from the corner, out to the arc.
-    let disc = |x: f64, y: f64| (x * (1.0 - y * y / 2.0).sqrt(), y * (1.0 - x * x / 2.0).sqrt());
+    // Part of the way there: FAN_BEND.
+    let disc = |x: f64, y: f64| {
+        let (dx, dy) = (x * (1.0 - y * y / 2.0).sqrt(), y * (1.0 - x * x / 2.0).sqrt());
+        (x + (dx - x) * FAN_BEND, y + (dy - y) * FAN_BEND)
+    };
 
     keys.iter()
         .map(|key| {
@@ -329,6 +336,12 @@ mod tests {
         let (esc, t) = (key(KeyId::Esc), key(KeyId::T));
         assert!(esc.rect.mid_y() < t.rect.mid_y(), "the outer top key is the highest");
         assert!(esc.rect.mid_x() < t.rect.mid_x());
+        // The far corner comes in, but its keys stay big enough to hit: none shorter than
+        // three quarters of the flat board's key.
+        for (flat, bent) in l.keys.iter().zip(&fanned.keys) {
+            let short = |k: &PlacedKey| k.rect.width.min(k.rect.height);
+            assert!(short(bent) >= 0.75 * short(flat), "{:?} shrank to {}", flat.key, short(bent));
+        }
         // The halves mirror: the left leans one way, the right the other.
         assert!(key(KeyId::C).angle * key(KeyId::M).angle < 0.0);
     }

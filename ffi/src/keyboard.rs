@@ -194,6 +194,8 @@ pub struct Picture {
     pub gap: Option<f64>,
     /// The surface is a trackpad right now: dim the keys.
     pub trackpad_mode: bool,
+    /// The pointing stick: draw a red ring just filling this square (round the camera).
+    pub stick: Option<Frame>,
 }
 
 /// The back trackpad right now: fingers counting (not resting or gripping), and whether a
@@ -366,6 +368,7 @@ impl State {
                 handles: false,
                 gap: None,
                 trackpad_mode: false,
+                stick: None,
             };
         };
         let board = self.board();
@@ -398,6 +401,10 @@ impl State {
             board: l.board.into(),
             bar: self.bar_frame(board),
             trackpad: l.trackpad.iter().copied().map(Frame::from).collect(),
+            stick: l.stick.map(|s| {
+                let r = s.ring;
+                Frame { x: s.centre.x - r, y: s.centre.y - r, width: 2.0 * r, height: 2.0 * r }
+            }),
             hinge: l.hinge.map(Frame::from),
             handles: self.grab.is_some(),
             gap: arrange::halves_gap(l),

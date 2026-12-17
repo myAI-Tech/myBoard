@@ -86,6 +86,8 @@ pub enum Zone {
     },
     Hinge,
     Trackpad,
+    /// The pointing stick round the camera: hold and lean to move the pointer.
+    Stick,
     /// The app's click buttons (drawn by the app, not laid out here yet).
     LeftClick,
     RightClick,
@@ -112,6 +114,43 @@ pub struct Layout {
     pub clear: bool,
     /// True when keys came out smaller than `unit.min_mm`.
     pub cramped: bool,
+    /// The pointing stick, on boards that have one and a screen with a camera to ring.
+    pub stick: Option<Stick>,
+}
+
+/// A pointing stick on glass, ringed round the camera cutout, like the red nub between a
+/// laptop's G, H and B. Glass can't feel a push, so a lean stands in for one: put a finger on
+/// the ring and roll it, and the pointer keeps moving towards where it rolled, faster the
+/// further it went (see [`crate::input`]). The keys keep clear of the ring.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Stick {
+    pub centre: Point,
+    /// The red ring, points from the centre.
+    pub ring: f64,
+    /// How far out a touch still counts as on the stick (a little past the ring).
+    pub reach: f64,
+    /// Keys keep out of this square round it.
+    pub clear: Rect,
+}
+
+/// The ring, this far outside the cutout, mm: a fingertip's width of red to aim at.
+const STICK_RING_MM: f64 = 2.0;
+/// Touches this far outside the ring still land on the stick (unless they're on a key), mm.
+const STICK_REACH_MM: f64 = 2.0;
+/// Keys keep this far outside the ring, mm.
+const STICK_CLEAR_MM: f64 = 0.5;
+
+/// The stick round `camera`, the cutout, on a screen with `ppm` points per mm.
+fn stick_round(camera: Rect, ppm: f64) -> Stick {
+    let ring = camera.width.max(camera.height) / 2.0 + STICK_RING_MM * ppm;
+    let centre = Point::new(camera.mid_x(), camera.mid_y());
+    let r = ring + STICK_CLEAR_MM * ppm;
+    Stick {
+        centre,
+        ring,
+        reach: ring + STICK_REACH_MM * ppm,
+        clear: Rect::new(centre.x - r, centre.y - r, 2.0 * r, 2.0 * r),
+    }
 }
 
 impl Layout {
@@ -119,6 +158,9 @@ impl Layout {
     pub fn zone_at(&self, p: Point) -> Zone {
         if let Some(k) = self.keys.iter().find(|k| k.contains(p, 0.0)) {
             return Zone::Key(k.key);
+        }
+        if self.stick.is_some_and(|s| p.distance(s.centre) <= s.reach) {
+            return Zone::Stick;
         }
         if self.hinge.is_some_and(|h| h.inset(-HINGE_PAD, 0.0).contains(p)) {
             return Zone::Hinge;
@@ -144,11 +186,22 @@ pub fn layout(board: &Board, screen: &Screen, reserved: &[Rect]) -> Layout {
         ReserveArea::Corner { .. } => a,
     });
 
-    // Everything keys must stay off: the app's rectangles and the board's corner boxes.
+    // The stick rings the camera the screen reports, or else the board's guess at it.
+    let guessed_camera =
+        board.reserves.iter().find(|r| r.name == "camera").and_then(|r| corner_rect(r.area, screen.size));
+    let stick = board
+        .stick
+        .then(|| reserved.first().copied().or(guessed_camera))
+        .flatten()
+        .map(|camera| stick_round(camera, screen.points_per_mm));
+
+    // Everything keys must stay off: the app's rectangles, the board's corner boxes, and the
+    // stick's reach.
     let avoided: Vec<Rect> = reserved
         .iter()
         .copied()
         .chain(board.reserves.iter().filter_map(|r| corner_rect(r.area, screen.size)))
+        .chain(stick.map(|s| s.clear))
         .collect();
 
     // 2. The trackpad's share comes off the top.
@@ -184,6 +237,7 @@ pub fn layout(board: &Board, screen: &Screen, reserved: &[Rect]) -> Layout {
         keys: placed.keys,
         pitch: placed.pitch,
         row_height: placed.row_height,
+        stick,
     }
 }
 

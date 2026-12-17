@@ -89,6 +89,12 @@ struct KeyboardScreen: View {
                     .overlay(shape.strokeBorder(Color.white.opacity(pic.trackpadMode ? 0.16 : 0.07), lineWidth: 1))
                     .place(area.rect.insetBy(dx: 6, dy: 6))
             }
+            // The pointing stick: a red ring round the camera, like the nub on a laptop's keys.
+            // Hold it and roll your finger to steer; tap it to click.
+            if let stick = pic.stick {
+                Circle().strokeBorder(Color(red: 0.86, green: 0.1, blue: 0.12), lineWidth: 4)
+                    .place(stick.rect)
+            }
             // Each key in its well.
             ForEach(Array(pic.caps.enumerated()), id: \.offset) { _, cap in
                 KeyCap(cap: cap, look: look, pitch: pitch)
