@@ -143,6 +143,20 @@ pub fn arrange(l: &Layout, area: Rect, board_has_trackpad: bool, a: &Arrangement
     let default = if a.trackpad.unwrap_or(board_has_trackpad) { Tile::Trackpad } else { Tile::Empty };
     let tiles =
         tiles::place(&tiles::spots(&keys, area, pitch * TRACKPAD_MARGIN, MIN_TRACKPAD), &a.tiles, default, pitch);
+    // Nothing on the glass round the menu button (the closed Duo's camera ring).
+    let tiles: Vec<_> = match l.menu {
+        Some(m) => {
+            let keep_off = m.inset(-pitch * 0.2, -pitch * 0.2);
+            tiles
+                .into_iter()
+                .map(|t| tiles::PlacedTile {
+                    buttons: t.buttons.into_iter().filter(|b| !b.rect.intersects(&keep_off)).collect(),
+                    ..t
+                })
+                .collect()
+        }
+        None => tiles,
+    };
     let trackpad: Vec<Rect> = tiles.iter().filter(|t| t.tile == Tile::Trackpad).map(|t| t.rect).collect();
 
     // 5. The stick: where it was dragged, else round the camera, else in the free glass.
@@ -274,6 +288,9 @@ pub enum Mode {
     Full,
 }
 
+/// One hand: keys stay at least this share of full size.
+const ONE_HAND_SMALLEST: f64 = 0.85;
+
 /// Split halves start this many keys apart.
 const SPLIT_GAP: f64 = 1.5;
 
@@ -296,7 +313,10 @@ fn with_mode(l: &Layout, area: Rect, a: &Arrangement) -> Arrangement {
             ..*a
         },
         Mode::OneHand => {
-            let scale = if board.width > 0.0 { (area.width * 0.5 / board.width).clamp(MIN_SCALE, 1.0) } else { 1.0 };
+            // About half the screen, but keys never below ONE_HAND_SMALLEST of full size: on a
+            // narrow screen the board takes more than half rather than shrinking to slivers.
+            let scale =
+                if board.width > 0.0 { (area.width * 0.55 / board.width).clamp(ONE_HAND_SMALLEST, 1.0) } else { 1.0 };
             Arrangement {
                 gap: Some(0.0),
                 scale,
@@ -486,7 +506,8 @@ mod tests {
         assert!(split.tiles.iter().any(|t| t.spot == Spot::Between));
         // One hand: on the right half, the left half is trackpad.
         let one = mode(Mode::OneHand);
-        assert!(one.board.x >= area.mid_x() - 1.0 && one.board.width <= area.width * 0.5 + 1.0);
+        assert!(one.board.max_x() > area.mid_x() && one.board.mid_x() > area.mid_x(), "on the right");
+        assert!(one.pitch >= l.pitch * ONE_HAND_SMALLEST - 1e-9, "keys never slivers");
         assert!(one.trackpad.iter().any(|t| t.x <= area.x + 1.0 && t.width > area.width * 0.4));
         // Full: as wide as the glass, no trackpad areas (hold space instead).
         let full = mode(Mode::Full);
