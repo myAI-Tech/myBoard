@@ -52,19 +52,28 @@ impl Tile {
     }
 }
 
-/// The tile chosen for each spot; `None` means the default (a trackpad, if the board has
-/// trackpad areas turned on). Plain fields, so an arrangement stays a small `Copy` value.
+/// The pieces in each spot, nearest the keys first: up to [`STACK`] a spot, such as gesture
+/// keys with a square of trackpad under them. `None` pieces are unused; a spot with none gets
+/// the default (a trackpad, if the board has trackpad areas turned on). When a spot hasn't
+/// room for all its pieces, the last ones drop off first: the order is the priority.
+/// Plain arrays, so an arrangement stays a small `Copy` value.
 #[derive(Debug, Clone, Copy, PartialEq, Default)]
 pub struct Tiles {
-    pub above: Option<Tile>,
-    pub below: Option<Tile>,
-    pub left: Option<Tile>,
-    pub right: Option<Tile>,
-    pub between: Option<Tile>,
+    pub above: Stack,
+    pub below: Stack,
+    pub left: Stack,
+    pub right: Stack,
+    pub between: Stack,
 }
 
+/// Most pieces in one spot.
+pub const STACK: usize = 3;
+/// One spot's pieces, in order.
+pub type Stack = [Option<Tile>; STACK];
+
 impl Tiles {
-    pub fn get(&self, s: Spot) -> Option<Tile> {
+    /// The spot's pieces.
+    pub fn stack(&self, s: Spot) -> Stack {
         match s {
             Spot::Above => self.above,
             Spot::Below => self.below,
@@ -74,15 +83,27 @@ impl Tiles {
         }
     }
 
-    /// The same, with `s` set to `t`.
-    pub fn with(self, s: Spot, t: Option<Tile>) -> Tiles {
+    /// The spot's first piece.
+    pub fn get(&self, s: Spot) -> Option<Tile> {
+        self.stack(s)[0]
+    }
+
+    /// The same, with the spot's pieces set to `stack`.
+    pub fn with_stack(self, s: Spot, stack: Stack) -> Tiles {
         match s {
-            Spot::Above => Tiles { above: t, ..self },
-            Spot::Below => Tiles { below: t, ..self },
-            Spot::Left => Tiles { left: t, ..self },
-            Spot::Right => Tiles { right: t, ..self },
-            Spot::Between => Tiles { between: t, ..self },
+            Spot::Above => Tiles { above: stack, ..self },
+            Spot::Below => Tiles { below: stack, ..self },
+            Spot::Left => Tiles { left: stack, ..self },
+            Spot::Right => Tiles { right: stack, ..self },
+            Spot::Between => Tiles { between: stack, ..self },
         }
+    }
+
+    /// The same, with the spot's first piece set to `t`.
+    pub fn with(self, s: Spot, t: Option<Tile>) -> Tiles {
+        let mut stack = self.stack(s);
+        stack[0] = t;
+        self.with_stack(s, stack)
     }
 }
 
@@ -164,46 +185,40 @@ pub fn place(
     spots
         .iter()
         .flat_map(|&(spot, rect)| {
-            let tile = chosen.get(spot).unwrap_or(default);
-            let has_buttons = matches!(tile, Tile::TouchBar | Tile::Gestures);
-            // Split a deep spot: the strip by the keys, the rest left over.
-            let (near, rest) = match spot {
-                _ if !has_buttons => (rect, None),
-                Spot::Above if rect.height > strip * 2.0 => (
-                    Rect::new(rect.x, rect.max_y() - strip, rect.width, strip),
-                    Some(Rect::new(rect.x, rect.y, rect.width, rect.height - strip)),
-                ),
-                Spot::Below if rect.height > strip * 2.0 => (
-                    Rect::new(rect.x, rect.y, rect.width, strip),
-                    Some(Rect::new(rect.x, rect.y + strip, rect.width, rect.height - strip)),
-                ),
-                Spot::Left if rect.width > strip * 2.0 => (
-                    Rect::new(rect.max_x() - strip, rect.y, strip, rect.height),
-                    Some(Rect::new(rect.x, rect.y, rect.width - strip, rect.height)),
-                ),
-                Spot::Right if rect.width > strip * 2.0 => (
-                    Rect::new(rect.x, rect.y, strip, rect.height),
-                    Some(Rect::new(rect.x + strip, rect.y, rect.width - strip, rect.height)),
-                ),
-                // Between the halves, the buttons' own block at the top; below it, the default
-                // (a square of trackpad under the gesture keys, say).
-                Spot::Between => match grid(count(tile), rect, pitch) {
-                    Some(g) if g.block(pitch * END).height < rect.height - pitch * 1.5 => {
-                        let top = Rect::new(rect.x, rect.y, rect.width, g.block(pitch * END).height);
-                        (top, Some(Rect::new(rect.x, top.max_y(), rect.width, rect.max_y() - top.max_y())))
-                    }
-                    _ => (rect, None),
-                },
-                _ => (rect, None),
-            };
-            let main = clear(near).map(|r| PlacedTile { spot, tile, rect: r, buttons: buttons(tile, r, pitch) });
-            let leftover = rest.and_then(clear).map(|r| PlacedTile {
-                spot,
-                tile: default,
-                rect: r,
-                buttons: buttons(default, r, pitch),
-            });
-            main.into_iter().chain(leftover)
+            let chosen: Vec<Tile> = chosen.stack(spot).into_iter().flatten().collect();
+            let pieces = if chosen.is_empty() { vec![default] } else { chosen };
+            let mut placed = Vec::new();
+            let mut rest = Some(rect);
+            for (i, &tile) in pieces.iter().enumerate() {
+                let Some(r) = rest else { break };
+                let last = i + 1 == pieces.len();
+                // How deep this piece is, along the way the spot stacks (away from the keys).
+                let depth = match tile {
+                    Tile::TouchBar | Tile::Gestures => match spot {
+                        // Between the halves, the buttons' own block (2 x 3 gesture keys).
+                        Spot::Between => match grid(count(tile), r, pitch) {
+                            Some(g) => g.block(pitch * END).height,
+                            None => break, // no room: this piece and the rest drop off
+                        },
+                        _ => strip,
+                    },
+                    // A trackpad (or nothing) with more after it: a square between the halves,
+                    // two strips deep elsewhere. Last, it has the rest.
+                    _ if last => f64::MAX,
+                    _ if spot == Spot::Between => r.width,
+                    _ => strip * 2.0,
+                };
+                let (near, far) = cut(spot, r, depth, pitch * 1.5);
+                if let Some(near) = clear(near) {
+                    placed.push(PlacedTile { spot, tile, rect: near, buttons: buttons(tile, near, pitch) });
+                }
+                rest = far;
+            }
+            // Glass left after every piece: the default.
+            if let Some(r) = rest.and_then(clear) {
+                placed.push(PlacedTile { spot, tile: default, rect: r, buttons: buttons(default, r, pitch) });
+            }
+            placed
         })
         .collect()
 }
@@ -226,6 +241,27 @@ pub fn clear_of(r: Rect, keep_off: Rect) -> Option<Rect> {
         Rect::new(r.x, r.y, r.width, keep_off.y - r.y)
     };
     (cut.width > 0.0 && cut.height > 0.0).then_some(cut)
+}
+
+/// `r` cut in two along the way `spot` stacks: the part `depth` deep nearest the keys, and the
+/// rest. All of it if what would be left is less than `smallest` deep.
+fn cut(spot: Spot, r: Rect, depth: f64, smallest: f64) -> (Rect, Option<Rect>) {
+    let across = matches!(spot, Spot::Left | Spot::Right);
+    let total = if across { r.width } else { r.height };
+    if depth >= total - smallest {
+        return (r, None);
+    }
+    let d = depth;
+    let (near, far) = match spot {
+        Spot::Above => (Rect::new(r.x, r.max_y() - d, r.width, d), Rect::new(r.x, r.y, r.width, r.height - d)),
+        Spot::Left => (Rect::new(r.max_x() - d, r.y, d, r.height), Rect::new(r.x, r.y, r.width - d, r.height)),
+        Spot::Right => (Rect::new(r.x, r.y, d, r.height), Rect::new(r.x + d, r.y, r.width - d, r.height)),
+        // Below the keys, and between the halves (from the top down).
+        Spot::Below | Spot::Between => {
+            (Rect::new(r.x, r.y, r.width, d), Rect::new(r.x, r.y + d, r.width, r.height - d))
+        }
+    };
+    (near, Some(far))
 }
 
 /// How many buttons a tile has.
@@ -425,6 +461,27 @@ mod tests {
         let bar = Tiles::default().with(Spot::Between, Some(Tile::TouchBar));
         let keys = &place(&column, &bar, Tile::Trackpad, 50.0, None)[0];
         assert_eq!(keys.buttons.len(), TOUCH_BAR.len(), "esc to F12, none dropped");
+    }
+
+    #[test]
+    fn a_spot_stacks_pieces_and_the_last_ones_drop_off_first() {
+        // Between the halves: gesture keys, then a square of trackpad, then the touch bar.
+        let column = [(Spot::Between, Rect::new(0.0, 0.0, 110.0, 500.0))];
+        let stack = [Some(Tile::Gestures), Some(Tile::Trackpad), Some(Tile::TouchBar)];
+        let chosen = Tiles::default().with_stack(Spot::Between, stack);
+        let placed = place(&column, &chosen, Tile::Empty, 50.0, None);
+        let order: Vec<Tile> = placed.iter().map(|t| t.tile).collect();
+        assert_eq!(&order[..3], &[Tile::Gestures, Tile::Trackpad, Tile::TouchBar]);
+        let pad = placed[1].rect;
+        assert!((pad.width - pad.height).abs() < 1e-9, "a square of trackpad");
+        for w in placed.windows(2) {
+            assert!(w[1].rect.y >= w[0].rect.max_y() - 1e-9, "stacked top to bottom, not overlapping");
+        }
+        // Shorter: the touch bar (last) drops off; the gesture keys (first) stay.
+        let short = [(Spot::Between, Rect::new(0.0, 0.0, 110.0, 260.0))];
+        let placed = place(&short, &chosen, Tile::Empty, 50.0, None);
+        assert_eq!(placed[0].tile, Tile::Gestures);
+        assert!(placed.iter().all(|t| t.tile != Tile::TouchBar));
     }
 
     #[test]

@@ -82,7 +82,7 @@ pub struct ScreenInfo {
 
 /// How the person arranged the board for one posture (moved, resized, split or joined,
 /// trackpad areas on or off). The app saves it and hands it back on the next launch.
-#[derive(Debug, Clone, Copy, PartialEq, uniffi::Record)]
+#[derive(Debug, Clone, PartialEq, uniffi::Record)]
 pub struct Arrangement {
     /// Size, 0.5 to 1 (1 is the board file's size).
     pub scale: f64,
@@ -124,6 +124,18 @@ pub struct Arrangement {
     pub tile_right: Option<TileKind>,
     #[uniffi(default = None)]
     pub tile_between: Option<TileKind>,
+    /// More pieces after each spot's first, in order (the last drop off first when there's
+    /// no room): gesture keys with a square of trackpad under them, say. At most two more.
+    #[uniffi(default = [])]
+    pub then_above: Vec<TileKind>,
+    #[uniffi(default = [])]
+    pub then_below: Vec<TileKind>,
+    #[uniffi(default = [])]
+    pub then_left: Vec<TileKind>,
+    #[uniffi(default = [])]
+    pub then_right: Vec<TileKind>,
+    #[uniffi(default = [])]
+    pub then_between: Vec<TileKind>,
     /// Bridge, split, one hand or full screen; `None` as arranged by hand.
     #[uniffi(default = None)]
     pub mode: Option<BoardMode>,
@@ -256,6 +268,11 @@ impl Arrangement {
         tile_left: None,
         tile_right: None,
         tile_between: None,
+        then_above: Vec::new(),
+        then_below: Vec::new(),
+        then_left: Vec::new(),
+        then_right: Vec::new(),
+        then_between: Vec::new(),
         mode: None,
         height: None,
     };
@@ -275,11 +292,16 @@ impl From<Arranged> for Arrangement {
             stick: a.stick,
             stick_x: a.stick_at.map(|p| p.x),
             stick_y: a.stick_at.map(|p| p.y),
-            tile_above: a.tiles.above.map(TileKind::from),
-            tile_below: a.tiles.below.map(TileKind::from),
-            tile_left: a.tiles.left.map(TileKind::from),
-            tile_right: a.tiles.right.map(TileKind::from),
-            tile_between: a.tiles.between.map(TileKind::from),
+            tile_above: a.tiles.above[0].map(TileKind::from),
+            then_above: a.tiles.above[1..].iter().flatten().map(|&t| t.into()).collect(),
+            tile_below: a.tiles.below[0].map(TileKind::from),
+            then_below: a.tiles.below[1..].iter().flatten().map(|&t| t.into()).collect(),
+            tile_left: a.tiles.left[0].map(TileKind::from),
+            then_left: a.tiles.left[1..].iter().flatten().map(|&t| t.into()).collect(),
+            tile_right: a.tiles.right[0].map(TileKind::from),
+            then_right: a.tiles.right[1..].iter().flatten().map(|&t| t.into()).collect(),
+            tile_between: a.tiles.between[0].map(TileKind::from),
+            then_between: a.tiles.between[1..].iter().flatten().map(|&t| t.into()).collect(),
             mode: a.mode.map(BoardMode::from),
             height: a.height,
         }
@@ -302,14 +324,24 @@ impl From<Arrangement> for Arranged {
             mode: a.mode.map(ArrangeMode::from),
             height: a.height,
             tiles: Tiles {
-                above: a.tile_above.map(Tile::from),
-                below: a.tile_below.map(Tile::from),
-                left: a.tile_left.map(Tile::from),
-                right: a.tile_right.map(Tile::from),
-                between: a.tile_between.map(Tile::from),
+                above: stack(a.tile_above, &a.then_above),
+                below: stack(a.tile_below, &a.then_below),
+                left: stack(a.tile_left, &a.then_left),
+                right: stack(a.tile_right, &a.then_right),
+                between: stack(a.tile_between, &a.then_between),
             },
         }
     }
+}
+
+/// A spot's pieces from its first and the ones after it.
+fn stack(first: Option<TileKind>, then: &[TileKind]) -> myboard_core::tiles::Stack {
+    let mut stack = [None; myboard_core::tiles::STACK];
+    stack[0] = first.map(Tile::from);
+    for (slot, &t) in stack[1..].iter_mut().zip(then) {
+        *slot = Some(t.into());
+    }
+    stack
 }
 
 /// A colour, each channel 0 to 1.
@@ -497,7 +529,7 @@ impl State {
             let laid = layout::layout(self.board(), &screen, &cutouts);
             // Arranged within the screen below the top bar (as the board has it, if never
             // arranged): that also fills the free glass with tiles.
-            let a = self.arranged.get(&self.posture).copied().unwrap_or(Arrangement::DESIGNED);
+            let a = self.arranged.get(&self.posture).cloned().unwrap_or(Arrangement::DESIGNED);
             let (area, pad) = (self.area(), !self.board().trackpad.place.is_empty());
             // A mistake in arranging must never stop the app (it's always tested not to):
             // if it ever does, show the board as the file has it instead.
@@ -651,7 +683,7 @@ impl State {
         let held = self.input.held_keys();
         let Some((handle, left, right)) = handles::pair_held(&held, time) else { return Reaction::default() };
         let at = |id| held.iter().find(|h| h.id == id).map_or(Point::default(), |h| h.last);
-        let from = self.arranged.get(&self.posture).copied().unwrap_or(Arrangement::DESIGNED);
+        let from = self.arranged.get(&self.posture).cloned().unwrap_or(Arrangement::DESIGNED);
         let grab = Grab {
             handle,
             left: at(left),
@@ -803,7 +835,7 @@ impl Keyboard {
     /// How the board for `posture` is arranged now (`None`: as the board file has it). Read
     /// it to save after a reaction says `arranged`.
     pub fn arrangement(&self, posture: Posture) -> Option<Arrangement> {
-        self.state.lock().unwrap().arranged.get(&posture).copied()
+        self.state.lock().unwrap().arranged.get(&posture).cloned()
     }
 
     pub fn posture(&self) -> Posture {
@@ -962,7 +994,7 @@ mod tests {
         assert!(before.gap.unwrap() < 1e-6, "the sideways board is one seamless block");
         let split =
             Arrangement { scale: 0.8, dx: 0.0, dy: 0.0, gap: Some(1.0), trackpad: Some(true), ..Arrangement::DESIGNED };
-        k.set_arrangement(Posture::Slab, Some(split));
+        k.set_arrangement(Posture::Slab, Some(split.clone()));
         let after = k.picture();
         assert!((after.gap.unwrap() - 1.0).abs() < 1e-6 && after.pitch < before.pitch);
         assert!(!after.trackpad.is_empty(), "free glass round a smaller board is trackpad");
