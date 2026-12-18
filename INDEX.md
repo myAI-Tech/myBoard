@@ -33,6 +33,7 @@ bytes, and ask the core what to do.
 | [`ffi/`](ffi/) | `myboard-ffi`, the bridge that lets Swift (and later Kotlin) call the core, made with UniFFI | [`ffi/src/lib.rs`](ffi/src/lib.rs) |
 | [`shells/ios/`](shells/ios/) | the iPhone / iPad / Duo app (SwiftUI). Open it in Xcode with `./shells/ios/setup.sh` | [`shells/ios/README.md`](shells/ios/README.md) |
 | [`shells/macos/`](shells/macos/) | the Mac menu-bar app: runs the host, shows the pairing QR code. Open it in Xcode with `./shells/macos/setup.sh` | [`shells/macos/README.md`](shells/macos/README.md) |
+| [`shells/icon/`](shells/icon/) | `make-icons.swift`: draws the app icons ("my" on a keycap, light, dark and tinted) into both apps' asset catalogs | the script's header |
 | [`hosts/macos/`](hosts/macos/) | `myboard-mac`, the Mac side. Run it with `cargo run -p myboard-mac` | [`hosts/macos/README.md`](hosts/macos/README.md) |
 | [`style/`](style/) | the shared look as plain files: `boards/*.toml` (layouts), `themes/default.toml` (colours, sizes, feel), `gestures.toml` (two-handed gestures) | [`docs/DSL.md`](docs/DSL.md) |
 | [`docs/`](docs/) | how things work and why (see below) | [`HOW_IT_STAYS_PRIVATE.md`](docs/HOW_IT_STAYS_PRIVATE.md) |
