@@ -59,6 +59,16 @@ pub fn pair_held(held: &[Held], now: f64) -> Option<(Handle, u32, u32)> {
     })
 }
 
+/// The keys to draw with a soft accent: both keys of a pair while both are held (so it's
+/// clear they're about to become handles), and the pair being dragged.
+pub fn accented(pressed: &std::collections::BTreeSet<KeyId>, dragging: Option<Handle>) -> Vec<KeyId> {
+    [Handle::Split, Handle::Size]
+        .into_iter()
+        .filter(|&h| dragging == Some(h) || (pressed.contains(&h.keys().0) && pressed.contains(&h.keys().1)))
+        .flat_map(|h| [h.keys().0, h.keys().1])
+        .collect()
+}
+
 /// Where the handles started, and the board then.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Grab {
@@ -163,5 +173,14 @@ mod tests {
         let up = drag(&g, Point::new(100.0, 50.0), Point::new(160.0, 50.0));
         assert!(up.scale > 0.8, "the core caps it at full size when arranging");
         assert_eq!(up.gap, g.from.gap, "sizing leaves the gap alone");
+    }
+
+    #[test]
+    fn a_held_pair_and_a_dragged_pair_are_accented_and_lone_keys_are_not() {
+        use std::collections::BTreeSet;
+        let held = |keys: &[KeyId]| keys.iter().copied().collect::<BTreeSet<_>>();
+        assert!(accented(&held(&[KeyId::G]), None).is_empty());
+        assert_eq!(accented(&held(&[KeyId::G, KeyId::H, KeyId::A]), None), vec![KeyId::G, KeyId::H]);
+        assert_eq!(accented(&held(&[]), Some(Handle::Size)), vec![KeyId::Digit1, KeyId::Digit0]);
     }
 }
