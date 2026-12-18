@@ -144,15 +144,47 @@ pub fn spots(keys: &[PlacedKey], area: Rect, margin: f64, smallest: f64) -> Vec<
 
 /// Fills each spot with its tile (or `default`), and lays out the tile's buttons. `pitch` is
 /// one key unit: buttons are never bigger than a key and a half.
+///
+/// A row of buttons needs only a strip: it sits against the keys (where a thumb already is),
+/// and the rest of a deep spot keeps the default (a trackpad, usually).
 pub fn place(spots: &[(Spot, Rect)], chosen: &Tiles, default: Tile, pitch: f64) -> Vec<PlacedTile> {
+    let strip = pitch * STRIP;
     spots
         .iter()
-        .map(|&(spot, rect)| {
+        .flat_map(|&(spot, rect)| {
             let tile = chosen.get(spot).unwrap_or(default);
-            PlacedTile { spot, tile, rect, buttons: buttons(tile, rect, pitch) }
+            let has_buttons = matches!(tile, Tile::TouchBar | Tile::Gestures);
+            // Split a deep spot: the strip by the keys, the rest left over.
+            let (near, rest) = match spot {
+                _ if !has_buttons => (rect, None),
+                Spot::Above if rect.height > strip * 2.0 => (
+                    Rect::new(rect.x, rect.max_y() - strip, rect.width, strip),
+                    Some(Rect::new(rect.x, rect.y, rect.width, rect.height - strip)),
+                ),
+                Spot::Below if rect.height > strip * 2.0 => (
+                    Rect::new(rect.x, rect.y, rect.width, strip),
+                    Some(Rect::new(rect.x, rect.y + strip, rect.width, rect.height - strip)),
+                ),
+                Spot::Left if rect.width > strip * 2.0 => (
+                    Rect::new(rect.max_x() - strip, rect.y, strip, rect.height),
+                    Some(Rect::new(rect.x, rect.y, rect.width - strip, rect.height)),
+                ),
+                Spot::Right if rect.width > strip * 2.0 => (
+                    Rect::new(rect.x, rect.y, strip, rect.height),
+                    Some(Rect::new(rect.x + strip, rect.y, rect.width - strip, rect.height)),
+                ),
+                _ => (rect, None),
+            };
+            let main = PlacedTile { spot, tile, rect: near, buttons: buttons(tile, near, pitch) };
+            let leftover =
+                rest.map(|r| PlacedTile { spot, tile: default, rect: r, buttons: buttons(default, r, pitch) });
+            std::iter::once(main).chain(leftover)
         })
         .collect()
 }
+
+/// How deep a strip of buttons is, in keys.
+const STRIP: f64 = 1.25;
 
 /// The touch bar: Esc, then F1 to F12.
 const TOUCH_BAR: [(KeyId, &str); 13] = {
@@ -193,6 +225,9 @@ fn buttons(tile: Tile, rect: Rect, pitch: f64) -> Vec<Button> {
         Tile::Gestures => GESTURES.iter().map(|&(w, s, a)| (w, Some(s), a)).collect(),
     };
     let across = rect.width >= rect.height;
+    // Glass at both ends, as the keys have.
+    let end = pitch * 0.25;
+    let rect = if across { rect.inset(end, 0.0) } else { rect.inset(0.0, end) };
     let (long, short) = if across { (rect.width, rect.height) } else { (rect.height, rect.width) };
     let gap = pitch * 0.12;
     // Thick as a key at most; as many as fit no narrower than 0.7 of a key.
@@ -256,6 +291,12 @@ mod tests {
                 assert!(t.buttons[i + 1..].iter().all(|o| !o.rect.intersects(&b.rect)));
             }
         }
+        // In a deep spot the strip sits against the keys and the rest stays the default.
+        let deep = [(Spot::Above, Rect::new(0.0, 0.0, 800.0, 300.0))];
+        let split = place(&deep, &chosen, Tile::Trackpad, 50.0);
+        assert_eq!(split.len(), 2);
+        assert!(split[0].tile == Tile::TouchBar && (split[0].rect.max_y() - 300.0).abs() < 1e-9);
+        assert!(split[0].rect.height < 100.0 && split[1].tile == Tile::Trackpad && split[1].rect.height > 200.0);
         // Unchosen spots get the default; a trackpad has no buttons.
         let plain = place(&spots, &Tiles::default(), Tile::Trackpad, 50.0);
         assert!(plain.iter().all(|t| t.tile == Tile::Trackpad && t.buttons.is_empty()));

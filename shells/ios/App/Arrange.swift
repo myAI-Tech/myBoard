@@ -94,7 +94,11 @@ struct ArrangeSpots: View {
 
     var body: some View {
         ZStack(alignment: .topLeading) {
-            ForEach(Array(model.picture.tiles.enumerated()), id: \.offset) { _, t in
+            // One chip a spot (a deep spot's leftover glass is part of the same spot).
+            let firsts = model.picture.tiles.enumerated().filter { i, t in
+                !model.picture.tiles[..<i].contains { $0.spot == t.spot }
+            }.map(\.element)
+            ForEach(Array(firsts.enumerated()), id: \.offset) { _, t in
                 Menu {
                     ForEach(TileKind.all, id: \.self) { kind in
                         Button { model.arrange(model.arrangement.with(t.spot, kind)) } label: {
