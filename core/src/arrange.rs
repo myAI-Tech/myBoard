@@ -92,6 +92,12 @@ impl Default for Arrangement {
 /// Applies `a` to a layout. `area` is the usable screen (below the top bar); `board_has_trackpad`
 /// is the board file's own choice, used when `a.trackpad` is `None`.
 pub fn arrange(l: &Layout, area: Rect, board_has_trackpad: bool, a: &Arrangement) -> Layout {
+    // No room yet (a window mid-fold or mid-turn can briefly be nothing): leave the board as
+    // the file has it, with no tiles, until the real size arrives.
+    let sane = |v: f64| v.is_finite() && v >= 1.0;
+    if !sane(area.width) || !sane(area.height) || !sane(l.pitch) || !sane(l.board.width) || !sane(l.board.height) {
+        return Layout { tiles: Vec::new(), trackpad: Vec::new(), stick: None, ..l.clone() };
+    }
     let a = &with_mode(l, area, a);
     let scale = a.scale.clamp(MIN_SCALE, 1.0);
     let pitch = l.pitch * scale;
@@ -183,7 +189,7 @@ pub fn arrange(l: &Layout, area: Rect, board_has_trackpad: bool, a: &Arrangement
             .unwrap_or(Point::new(area.mid_x(), area.max_y() - ring * 1.5));
         // The whole ring on the glass, never under the top bar.
         let inside = |v: f64, lo: f64, hi: f64| {
-            if hi - lo < 2.0 * ring { (lo + hi) / 2.0 } else { v.clamp(lo + ring, hi - ring) }
+            if hi - lo < 2.0 * ring { (lo + hi) / 2.0 } else { v.max(lo + ring).min(hi - ring) }
         };
         let centre = Point::new(inside(centre.x, area.x, area.max_x()), inside(centre.y, area.y, area.max_y()));
         Stick::new(centre, ring, ring + pitch * 0.3)
@@ -270,8 +276,9 @@ fn fan(keys: &[PlacedKey], area: Rect, hinge: Option<Rect>, across: f64, up: f64
             // A long key turned near an edge pokes past it: slide it back on.
             let (sin, cos) = angle.sin_cos();
             let (hw, hh) = ((nw * cos.abs() + nh * sin.abs()) / 2.0, (nw * sin.abs() + nh * cos.abs()) / 2.0);
-            let x = centre.x.clamp(area.x + hw, (area.max_x() - hw).max(area.x + hw));
-            let y = centre.y.clamp(area.y + hh, (area.max_y() - hh).max(area.y + hh));
+            // (max then min, not clamp: clamp stops the app on a NaN.)
+            let x = centre.x.min(area.max_x() - hw).max(area.x + hw);
+            let y = centre.y.min(area.max_y() - hh).max(area.y + hh);
             PlacedKey { rect: Rect::new(x - nw / 2.0, y - nh / 2.0, nw, nh), angle, ..*key }
         })
         .collect()
@@ -703,5 +710,57 @@ mod tests {
         assert!(off.trackpad.is_empty());
         // A board without a trackpad (duo-thumbs) has none unless asked for.
         assert!(arrange(&l, area, false, &Arrangement::default()).trackpad.is_empty());
+    }
+}
+
+#[cfg(test)]
+mod odd_sizes {
+    use super::*;
+    use crate::dsl::Library;
+    use crate::geometry::Size;
+    use crate::layout::{self, Screen};
+
+    /// Mid-fold or mid-turn the window can be any size, even nothing. Every board in every
+    /// shape must survive that without stopping the app (closing the Duo with the thumb arc
+    /// on once froze it).
+    #[test]
+    fn no_screen_size_stops_the_app() {
+        let lib = Library::builtin();
+        let sizes = [
+            (540.0, 720.0),
+            (720.0, 540.0),
+            (0.0, 0.0),
+            (1.0, 1.0),
+            (540.0, 0.0),
+            (0.0, 720.0),
+            (100.0, 700.0),
+            (60.0, 60.0),
+        ];
+        for name in ["duo-closed", "split", "iphone-landscape"] {
+            for (w, h) in sizes {
+                for camera in [vec![], vec![Rect::new(250.0, 8.0, 40.0, 40.0)]] {
+                    let screen = Screen { size: Size::new(w, h), points_per_mm: 6.0, hinge: None };
+                    let l = layout::layout(lib.board(name).unwrap(), &screen, &camera);
+                    for area in [Rect::new(0.0, 54.0, w, h - 54.0), Rect::new(0.0, 0.0, w, h), Rect::default()] {
+                        for fan in [None, Some(true)] {
+                            for mode in [None, Some(Mode::Full), Some(Mode::OneHand), Some(Mode::Split)] {
+                                let stretched = Arrangement {
+                                    fan,
+                                    mode,
+                                    width: Some(3.0),
+                                    height: Some(3.0),
+                                    ..Arrangement::default()
+                                };
+                                for a in
+                                    [stretched, Arrangement { join_space: Some(true), stick: Some(true), ..stretched }]
+                                {
+                                    arrange(&l, area, true, &a);
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
     }
 }
