@@ -166,15 +166,39 @@ struct KeyboardScreen: View {
                     Text(status.text).lineLimit(1)
                 }
             }
-            Spacer()
+            .layoutPriority(1)
+            Spacer(minLength: 8)
             // While the back trackpad borrows the camera: its live preview, always in sight.
             CameraBadge(camera: BackCamera.shared)
-            // The back trackpad: in use on the outer screen, or try it on a practice pad.
-            Button(model.rearTrackpad ? "Back trackpad on" : "Back trackpad") { showBackPad = true }
-            Button(model.picture.trackpadMode ? "Keys" : "Trackpad") { model.chooseTrackpad(!model.picture.trackpadMode) }
-            Button(model.connection.paused ? "Resume" : "Pause") { model.connection.paused.toggle() }
-            Button("Arrange") { model.arranging = true }
+            // Words where they fit (sideways); icons where they don't (upright), rather than
+            // every word cut short.
+            ViewThatFits(in: .horizontal) {
+                buttons(words: true)
+                buttons(words: false)
+            }
         }
+    }
+
+    /// The bar's buttons, as words or as icons.
+    private func buttons(words: Bool) -> some View {
+        let trackpad = model.picture.trackpadMode
+        let paused = model.connection.paused
+        func item(_ word: String, _ icon: String, _ action: @escaping () -> Void) -> some View {
+            Button(action: action) {
+                if words { Text(word) } else { Image(systemName: icon).imageScale(.large) }
+            }
+            .accessibilityLabel(word)
+        }
+        return HStack(spacing: words ? 12 : 18) {
+            // The back trackpad: in use on the outer screen, or try it on a practice pad.
+            item(model.rearTrackpad ? "Back trackpad on" : "Back trackpad", "hand.point.up.left") { showBackPad = true }
+            item(trackpad ? "Keys" : "Trackpad", trackpad ? "keyboard" : "rectangle.and.hand.point.up.left") {
+                model.chooseTrackpad(!trackpad)
+            }
+            item(paused ? "Resume" : "Pause", paused ? "play.fill" : "pause.fill") { model.connection.paused.toggle() }
+            item("Arrange", "slider.horizontal.3") { model.arranging = true }
+        }
+        .fixedSize()
     }
 
     private var localNetworkOff: some View {
