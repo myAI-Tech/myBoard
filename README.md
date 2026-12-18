@@ -57,7 +57,7 @@ Protocol version 2 adds the handshake frames (Pair, Confirm, Noise, Sealed, Name
 whole connection on each side, in order) and `face` (what each key cap shows).
 `shells/ios/` draws the board and sends what you type; `hosts/macos/` pairs and types it.
 Next: try it on devices, then port the prototype's settings, preview pop-ups and one-handed
-dock, and give the Mac host a menu-bar icon.
+dock, and polish the Mac menu-bar app.
 
 ## Try it
 
@@ -68,8 +68,10 @@ On a Mac with Xcode, Homebrew and Rust (via rustup):
 ./shells/ios/setup.sh         # builds the core for iOS and opens the app in Xcode
 ```
 
-Then run the **myBoard** scheme on your iPhone, tap the status at the top left, and scan the
-QR code the Mac shows (or type its 6-digit code). Details: [shells/ios/README.md](shells/ios/README.md) and
+Run the **myBoardMac** scheme first: a keyboard icon appears in the menu bar, showing a QR
+code. Then run the **myBoard** scheme on your iPhone, tap the status at the top left, and scan
+that QR code (or type its 6-digit code). The step-by-step walkthrough, with fixes for the
+usual snags, is in [shells/macos/README.md](shells/macos/README.md#pair-your-phone). Details: [shells/ios/README.md](shells/ios/README.md) and
 [hosts/macos/README.md](hosts/macos/README.md).
 
 ## Building and testing

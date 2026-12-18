@@ -18,6 +18,7 @@ struct PairSheet: View {
     @State private var forgotten = 0
 
     private var codeOK: Bool { isPairingCode(text: code) }
+    private var canPair: Bool { codeOK && !(address.isEmpty && connection.computers.isEmpty) }
 
     var body: some View {
         NavigationStack {
@@ -30,6 +31,11 @@ struct PairSheet: View {
                 } footer: {
                     Text("Start myBoard on your computer: it shows a QR code and a 6-digit code.")
                 }
+                Section("Code shown on the computer") {
+                    TextField("6 digits", text: $code)
+                        .keyboardType(.numberPad)
+                        .font(.title2.monospacedDigit())
+                }
                 Section("Computers on your network") {
                     if connection.computers.isEmpty {
                         Text("Looking… Start myBoard on your computer.").foregroundStyle(.secondary)
@@ -39,11 +45,6 @@ struct PairSheet: View {
                             Label(c.name, systemImage: chosen == c.name ? "checkmark.circle.fill" : "desktopcomputer")
                         }
                     }
-                }
-                Section("Code shown on the computer") {
-                    TextField("6 digits", text: $code)
-                        .keyboardType(.numberPad)
-                        .font(.title2.monospacedDigit())
                 }
                 Section {
                     TextField("192.168.1.20:47800", text: $address)
@@ -60,10 +61,14 @@ struct PairSheet: View {
             }
             .navigationTitle("Computers")
             .toolbar {
+                // Over the number pad too: sideways, the bar at the top can scroll out of reach.
+                ToolbarItemGroup(placement: .keyboard) {
+                    Spacer()
+                    Button("Pair") { pair() }.bold().disabled(!canPair)
+                }
                 ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() } }
                 ToolbarItem(placement: .confirmationAction) {
-                    Button("Pair") { pair() }
-                        .disabled(!codeOK || (address.isEmpty && connection.computers.isEmpty))
+                    Button("Pair") { pair() }.disabled(!canPair)
                 }
             }
             .sheet(isPresented: $scanning) {
@@ -117,14 +122,13 @@ struct PairSheet: View {
         }
     }
 
-    /// What a scanned link says, filled into the form.
+    /// What a scanned link says, filled into the form. Its address wins over a name: two
+    /// computers can share a name (Bonjour then adds " (2)" to one), but the address is the
+    /// computer that drew this QR code. The key is kept under the name the computer gave.
     private func fill(_ link: PairLink) {
         code = link.code
         chosen = link.name
-        // Not on the network by name: fall back to the link's address.
-        if !connection.computers.contains(where: { $0.name == link.name }) {
-            address = link.addresses.first ?? ""
-        }
+        address = link.addresses.first ?? ""
         pendingName = link.name
     }
 
