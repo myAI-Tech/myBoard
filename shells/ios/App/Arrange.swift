@@ -6,7 +6,8 @@
 // (core/src/handles.rs).
 //
 // The core does the arranging (`arrange.rs`): this file only turns gestures into an
-// `Arrangement` and saves it. One arrangement per posture (phone sideways, Duo open, ...),
+// `Arrangement` and saves it. Each spot of free glass can stack up to three pieces (gesture
+// keys, then a square of trackpad, say); the last drop off first when there's no room. One arrangement per posture (phone sideways, Duo open, ...),
 // kept in UserDefaults. It holds six numbers about the board's shape and nothing typed
 // (docs/PRIVACY.md, row 6).
 
@@ -30,6 +31,8 @@ enum Arrangements {
         var stickX, stickY: Double?
         /// Each spot's tile, by name ("touchBar"); missing is the default.
         var tiles: [String: String]?
+        /// The pieces after each spot's first, in order, by name.
+        var then: [String: [String]]?
         /// The board's mode, by name ("split").
         var mode: String?
         var height: Double?
@@ -48,6 +51,9 @@ enum Arrangements {
                            tileAbove: tile(s.tiles?["above"]), tileBelow: tile(s.tiles?["below"]),
                            tileLeft: tile(s.tiles?["left"]), tileRight: tile(s.tiles?["right"]),
                            tileBetween: tile(s.tiles?["between"]),
+                           thenAbove: then(s.then?["above"]), thenBelow: then(s.then?["below"]),
+                           thenLeft: then(s.then?["left"]), thenRight: then(s.then?["right"]),
+                           thenBetween: then(s.then?["between"]),
                            mode: BoardMode.all.first { "\($0)" == s.mode }, height: s.height)
     }
 
@@ -59,11 +65,15 @@ enum Arrangements {
                       tiles: [("above", a.tileAbove), ("below", a.tileBelow), ("left", a.tileLeft),
                               ("right", a.tileRight), ("between", a.tileBetween)]
                           .reduce(into: [String: String]()) { d, p in if let t = p.1 { d[p.0] = t.name } },
+                      then: [("above", a.thenAbove), ("below", a.thenBelow), ("left", a.thenLeft),
+                             ("right", a.thenRight), ("between", a.thenBetween)]
+                          .reduce(into: [String: [String]]()) { d, p in if !p.1.isEmpty { d[p.0] = p.1.map(\.name) } },
                       mode: a.mode.map { "\($0)" }, height: a.height)
         UserDefaults.standard.set(try? JSONEncoder().encode(s), forKey: key(p, wide))
     }
 
     private static func tile(_ name: String?) -> TileKind? { TileKind.all.first { $0.name == name } }
+    private static func then(_ names: [String]?) -> [TileKind] { (names ?? []).compactMap { tile($0) } }
 }
 
 extension BoardMode {
@@ -95,15 +105,45 @@ extension TileKind {
 }
 
 extension Arrangement {
-    /// This arrangement with `spot` holding `tile`.
+    /// How many pieces a spot can stack (core/src/tiles.rs, STACK).
+    static let piecesPerSpot = 3
+
+    /// The spot's pieces, nearest the keys first (`nil` first: the default).
+    func pieces(_ spot: SpotKind) -> (first: TileKind?, then: [TileKind]) {
+        switch spot {
+        case .above: (tileAbove, thenAbove)
+        case .below: (tileBelow, thenBelow)
+        case .left: (tileLeft, thenLeft)
+        case .right: (tileRight, thenRight)
+        case .between: (tileBetween, thenBetween)
+        }
+    }
+
+    /// This arrangement with `spot` holding `tile` first.
     func with(_ spot: SpotKind, _ tile: TileKind) -> Arrangement {
+        with(spot, first: tile, then: pieces(spot).then)
+    }
+
+    /// This arrangement with piece `index` (1 or 2) of `spot` set, or taken out (`nil`).
+    func with(_ spot: SpotKind, piece index: Int, _ tile: TileKind?) -> Arrangement {
+        var then = pieces(spot).then
+        let i = index - 1
+        if let tile {
+            if i < then.count { then[i] = tile } else { then.append(tile) }
+        } else if i < then.count {
+            then.removeSubrange(i...) // the ones after it go too: they followed it
+        }
+        return with(spot, first: pieces(spot).first, then: then)
+    }
+
+    private func with(_ spot: SpotKind, first: TileKind?, then: [TileKind]) -> Arrangement {
         var a = self
         switch spot {
-        case .above: a.tileAbove = tile
-        case .below: a.tileBelow = tile
-        case .left: a.tileLeft = tile
-        case .right: a.tileRight = tile
-        case .between: a.tileBetween = tile
+        case .above: a.tileAbove = first; a.thenAbove = then
+        case .below: a.tileBelow = first; a.thenBelow = then
+        case .left: a.tileLeft = first; a.thenLeft = then
+        case .right: a.tileRight = first; a.thenRight = then
+        case .between: a.tileBetween = first; a.thenBetween = then
         }
         return a
     }
@@ -121,9 +161,27 @@ struct ArrangeSpots: View {
                 .map(\.element)
             ForEach(Array(firsts.enumerated()), id: \.offset) { _, t in
                 Menu {
-                    ForEach(TileKind.all, id: \.self) { kind in
-                        Button { model.arrange(model.arrangement.with(t.spot, kind)) } label: {
-                            if kind == t.tile { Label(kind.title, systemImage: "checkmark") } else { Text(kind.title) }
+                    let a = model.arrangement
+                    let (_, then) = a.pieces(t.spot)
+                    Section("First, by the keys") {
+                        ForEach(TileKind.all, id: \.self) { kind in
+                            Button { model.arrange(a.with(t.spot, kind)) } label: {
+                                if kind == t.tile { Label(kind.title, systemImage: "checkmark") } else { Text(kind.title) }
+                            }
+                        }
+                    }
+                    // Then up to two more, further from the keys. The last ones drop off first
+                    // when the screen is small.
+                    ForEach(1..<Arrangement.piecesPerSpot, id: \.self) { i in
+                        if i - 1 <= then.count {
+                            Menu(i - 1 < then.count ? "Then: \(then[i - 1].title)" : "Then…") {
+                                ForEach(TileKind.all.filter { $0 != .empty }, id: \.self) { kind in
+                                    Button(kind.title) { model.arrange(a.with(t.spot, piece: i, kind)) }
+                                }
+                                if i - 1 < then.count {
+                                    Button("Remove", role: .destructive) { model.arrange(a.with(t.spot, piece: i, nil)) }
+                                }
+                            }
                         }
                     }
                 } label: {
