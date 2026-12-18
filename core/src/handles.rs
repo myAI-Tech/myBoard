@@ -2,7 +2,7 @@
 //!
 //! Hold **G and H** together and pull them apart (or push them together) to split or join the
 //! halves; on the open Duo, where the hinge keeps the halves where they are, the same drag makes
-//! the keys wider or narrower. Hold **1 and 0** together and drag up or down to make the board bigger or smaller.
+//! the keys wider or narrower. Hold **1 and 0** together and drag up or down to make the keys taller or shorter.
 //! Holding both keys of a pair for [`HOLD`] seconds turns them into handles: the two keys are
 //! let go (each was typed once, as any key press is), and from then on those two fingers only
 //! arrange the board until they lift.
@@ -25,7 +25,7 @@ pub const STILL: f64 = 12.0;
 pub enum Handle {
     /// G and H: the gap between the halves (pull apart to split, push together to join).
     Split,
-    /// 1 and 0: the board's size (drag up to grow, down to shrink).
+    /// 1 and 0: the keys' height (drag up for taller, down for shorter).
     Size,
 }
 
@@ -100,10 +100,10 @@ pub fn drag(g: &Grab, left: Point, right: Point) -> Arrangement {
             Arrangement { gap: Some(gap.max(0.0)), ..g.from }
         }
         Handle::Size => {
-            // Both fingers up by `rise` points: the board grows by that much in height.
+            // Both fingers up by `rise` points: the keys grow that much taller (the width stays).
             let rise = ((g.left.y - left.y) + (g.right.y - right.y)) / 2.0;
-            let scale = g.from.scale * (g.board_height + rise) / g.board_height.max(1.0);
-            Arrangement { scale, ..g.from }
+            let height = g.from.height.unwrap_or(1.0) * (g.board_height + rise) / g.board_height.max(1.0);
+            Arrangement { height: Some(height), ..g.from }
         }
     }
 }
@@ -166,13 +166,13 @@ mod tests {
     }
 
     #[test]
-    fn dragging_1_and_0_down_shrinks_and_up_grows() {
-        let g = Grab { from: Arrangement { scale: 0.8, ..Arrangement::default() }, ..grab(Handle::Size) };
+    fn dragging_1_and_0_down_makes_keys_shorter_and_up_taller() {
+        let g = Grab { from: Arrangement { height: Some(0.8), ..Arrangement::default() }, ..grab(Handle::Size) };
         let down = drag(&g, Point::new(100.0, 150.0), Point::new(160.0, 150.0));
-        assert!((down.scale - 0.8 * 200.0 / 250.0).abs() < 1e-9);
+        assert!((down.height.unwrap() - 0.8 * 200.0 / 250.0).abs() < 1e-9);
         let up = drag(&g, Point::new(100.0, 50.0), Point::new(160.0, 50.0));
-        assert!(up.scale > 0.8, "the core caps it at full size when arranging");
-        assert_eq!(up.gap, g.from.gap, "sizing leaves the gap alone");
+        assert!(up.height.unwrap() > 0.8, "taller (the core stops it at the glass's edges)");
+        assert_eq!((up.gap, up.scale, up.width), (g.from.gap, g.from.scale, g.from.width), "only the height");
     }
 
     #[test]
