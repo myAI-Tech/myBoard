@@ -103,13 +103,20 @@ struct KeyboardScreen: View {
                 shape.fill(Color.white.opacity(0.05))
                     .overlay(shape.strokeBorder(Color.white.opacity(0.1), lineWidth: 0.5))
                     .overlay {
-                        Group {
-                            if let symbol = b.symbol { Image(systemName: symbol) } else { Text(b.label) }
+                        // A gesture key: its symbol, big, with its word under it. A Touch Bar
+                        // key: its name.
+                        VStack(spacing: 2) {
+                            if let symbol = b.symbol {
+                                Image(systemName: symbol).font(.system(size: pitch * 0.38))
+                                Text(b.label).font(.system(size: pitch * 0.18))
+                            } else {
+                                Text(b.label).font(.system(size: pitch * look.labelSize))
+                            }
                         }
-                        .font(.system(size: pitch * look.labelSize))
                         .foregroundStyle(Color(look.legend).opacity(0.85))
                         .minimumScaleFactor(0.5)
                         .lineLimit(1)
+                        .padding(2)
                     }
                     .place(b.frame.rect)
             }
