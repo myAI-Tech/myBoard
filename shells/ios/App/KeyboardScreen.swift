@@ -166,7 +166,6 @@ struct KeyboardScreen: View {
                     Text(status.text).lineLimit(1)
                 }
             }
-            .layoutPriority(1)
             Spacer(minLength: 8)
             // While the back trackpad borrows the camera: its live preview, always in sight.
             CameraBadge(camera: BackCamera.shared)
@@ -176,6 +175,8 @@ struct KeyboardScreen: View {
                 buttons(words: true)
                 buttons(words: false)
             }
+            // The buttons get their room first; the status is what shortens.
+            .layoutPriority(1)
         }
     }
 
