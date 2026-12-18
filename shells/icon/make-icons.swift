@@ -17,9 +17,10 @@ let cap = NSColor(srgbRed: 0x1c / 255, green: 0x1c / 255, blue: 0x1f / 255, alph
 let legend = NSColor(srgbRed: 0xdb / 255, green: 0xdb / 255, blue: 0xe0 / 255, alpha: 1) // legend
 let lightCap = NSColor(srgbRed: 0xe9 / 255, green: 0xe9 / 255, blue: 0xee / 255, alpha: 1)
 
-/// One square icon, `size` pixels: `ink` letters on `paper`, filling the square (the system
-/// rounds the corners itself).
-func icon(size: Int, paper: NSColor, ink: NSColor) -> Data {
+/// One square icon, `size` pixels: `ink` letters on `paper`. iPhone icons fill the square
+/// (iOS rounds the corners itself); Mac icons (`mac`) draw their own rounded square, inset as
+/// Apple's Mac icon grid has it (824 of 1024, corners 185), on a clear background.
+func icon(size: Int, paper: NSColor, ink: NSColor, mac: Bool = false) -> Data {
     let rep = NSBitmapImageRep(
         bitmapDataPlanes: nil, pixelsWide: size, pixelsHigh: size, bitsPerSample: 8,
         samplesPerPixel: 4, hasAlpha: true, isPlanar: false, colorSpaceName: .deviceRGB,
@@ -28,9 +29,17 @@ func icon(size: Int, paper: NSColor, ink: NSColor) -> Data {
     NSGraphicsContext.current = NSGraphicsContext(bitmapImageRep: rep)
     let s = CGFloat(size)
     paper.setFill()
-    NSRect(x: 0, y: 0, width: s, height: s).fill()
+    if mac {
+        let inset = s * 100 / 1024, corner = s * 185 / 1024
+        NSBezierPath(roundedRect: NSRect(x: inset, y: inset, width: s - 2 * inset, height: s - 2 * inset),
+                     xRadius: corner, yRadius: corner).fill()
+    } else {
+        NSRect(x: 0, y: 0, width: s, height: s).fill()
+    }
+    // Letters a little smaller inside the Mac's smaller square.
+    let letters = mac ? s * 0.38 : s * 0.46
     let text = NSAttributedString(string: "my", attributes: [
-        .font: NSFont.systemFont(ofSize: s * 0.46, weight: .medium),
+        .font: NSFont.systemFont(ofSize: letters, weight: .medium),
         .foregroundColor: ink,
     ])
     // Centred on the letters' own outline (x-height and descender), not the line box.
@@ -54,5 +63,5 @@ write(icon(size: 1024, paper: .black, ink: .white), ios + "icon-tinted.png")
 // Mac: every size the Finder and Settings ask for, dark (the keys' own look).
 let mac = "shells/macos/App/Assets.xcassets/AppIcon.appiconset/"
 for size in [16, 32, 64, 128, 256, 512, 1024] {
-    write(icon(size: size, paper: cap, ink: legend), mac + "icon-\(size).png")
+    write(icon(size: size, paper: cap, ink: legend, mac: true), mac + "icon-\(size).png")
 }
