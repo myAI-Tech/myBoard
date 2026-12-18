@@ -44,6 +44,7 @@ struct KeyboardScreen: View {
                     TouchSurface(model: model)
                 }
                 topBar
+                cameraMenu
             }
             // Lay out again whenever the screen (size, rotation, hinge) or posture changes.
             .onChange(of: screen, initial: true) { model.update(screen: screen, posture: posture) }
@@ -156,50 +157,76 @@ struct KeyboardScreen: View {
         .background(Color(model.look.bar).place(model.picture.bar.rect))
     }
 
+    /// The bar: who you're connected to on the left; on the right the one button used all the
+    /// time (trackpad or keys) and a menu for the rest. On the closed Duo the menu lives in
+    /// the ring round the camera instead (`cameraMenu`).
     private var controls: some View {
         let status = model.connection.status
         let dot = status.isConnected ? (model.connection.paused ? model.look.paused : model.look.ok) : model.look.waiting
-        return HStack(spacing: 12) {
+        let trackpad = model.picture.trackpadMode
+        return HStack(spacing: 10) {
             Button { showPairing = true } label: {
                 HStack(spacing: 8) {
-                    Circle().fill(Color(dot)).frame(width: 9, height: 9)
+                    Circle().fill(Color(dot)).frame(width: 8, height: 8)
                     Text(status.text).lineLimit(1)
                 }
+                .padding(.horizontal, 12).padding(.vertical, 7)
+                .background(.white.opacity(0.06), in: Capsule())
             }
             Spacer(minLength: 8)
             // While the back trackpad borrows the camera: its live preview, always in sight.
             CameraBadge(camera: BackCamera.shared)
-            // Words where they fit (sideways); icons where they don't (upright), rather than
-            // every word cut short.
-            ViewThatFits(in: .horizontal) {
-                buttons(words: true)
-                buttons(words: false)
+            Button { model.chooseTrackpad(!trackpad) } label: {
+                // The word where it fits; just the icon on a narrow screen.
+                ViewThatFits(in: .horizontal) {
+                    Label(trackpad ? "Keys" : "Trackpad", systemImage: trackpad ? "keyboard" : "rectangle.and.hand.point.up.left")
+                        .fixedSize()
+                    Image(systemName: trackpad ? "keyboard" : "rectangle.and.hand.point.up.left")
+                }
+                .padding(.horizontal, 12).padding(.vertical, 7)
+                .background(.white.opacity(trackpad ? 0.16 : 0.06), in: Capsule())
             }
-            // The buttons get their room first; the status is what shortens.
+            .accessibilityLabel(trackpad ? "Keys" : "Trackpad")
             .layoutPriority(1)
+            if model.picture.menuButton == nil {
+                menu { Image(systemName: "ellipsis").frame(width: 34, height: 30).background(.white.opacity(0.06), in: Capsule()) }
+            }
         }
     }
 
-    /// The bar's buttons, as words or as icons.
-    private func buttons(words: Bool) -> some View {
-        let trackpad = model.picture.trackpadMode
+    /// Everything else: pause, arrange, the back trackpad, computers.
+    private func menu(@ViewBuilder label: () -> some View) -> some View {
         let paused = model.connection.paused
-        func item(_ word: String, _ icon: String, _ action: @escaping () -> Void) -> some View {
-            Button(action: action) {
-                if words { Text(word) } else { Image(systemName: icon).imageScale(.large) }
+        return Menu {
+            Button { model.arranging = true } label: { Label("Arrange", systemImage: "slider.horizontal.3") }
+            Button { model.connection.paused.toggle() } label: {
+                Label(paused ? "Resume typing" : "Pause typing", systemImage: paused ? "play.fill" : "pause.fill")
             }
-            .accessibilityLabel(word)
-        }
-        return HStack(spacing: words ? 12 : 18) {
-            // The back trackpad: in use on the outer screen, or try it on a practice pad.
-            item(model.rearTrackpad ? "Back trackpad on" : "Back trackpad", "hand.point.up.left") { showBackPad = true }
-            item(trackpad ? "Keys" : "Trackpad", trackpad ? "keyboard" : "rectangle.and.hand.point.up.left") {
-                model.chooseTrackpad(!trackpad)
+            Button { showBackPad = true } label: {
+                Label(model.rearTrackpad ? "Back trackpad (on)" : "Back trackpad", systemImage: "hand.point.up.left")
             }
-            item(paused ? "Resume" : "Pause", paused ? "play.fill" : "pause.fill") { model.connection.paused.toggle() }
-            item("Arrange", "slider.horizontal.3") { model.arranging = true }
+            Button { showPairing = true } label: { Label("Computers", systemImage: "desktopcomputer") }
+        } label: label
+        .menuOrder(.fixed)
+    }
+
+    /// On the closed Duo: the menu as a glass ring round the camera, the corner keys can't use.
+    @ViewBuilder private var cameraMenu: some View {
+        if let frame = model.picture.menuButton?.rect, !model.arranging {
+            menu {
+                Circle().strokeBorder(Color.white.opacity(0.25), lineWidth: 1.5)
+                    .background(Circle().fill(.white.opacity(0.06)))
+                    // The dots sit in the ring, beside the camera, not under it.
+                    .overlay(alignment: .leading) {
+                        Image(systemName: "ellipsis").font(.caption2.bold())
+                            .foregroundStyle(Color(model.look.legend).opacity(0.8))
+                            .padding(.leading, 3)
+                    }
+                    .frame(width: frame.width, height: frame.height)
+            }
+            .buttonStyle(.plain)
+            .position(x: frame.midX, y: frame.midY)
         }
-        .fixedSize()
     }
 
     private var localNetworkOff: some View {

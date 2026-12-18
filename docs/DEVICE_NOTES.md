@@ -101,11 +101,13 @@ at run time.
 - A smooth speed-based acceleration curve (`input::pointer_move` in the core), with Pointer
   speed and Acceleration as settings, felt right; a stepped curve didn't.
 
-## The pointing stick on the closed Duo
+## The camera corner on the closed Duo
 
-`duo-closed.toml` sets `stick = true`: a red ring round the camera cutout works like the red
-nub on a laptop keyboard. Glass can't feel a push, so the reducer reads a *roll*: where the
-finger landed is the middle, and leaning it off that point moves the pointer every frame,
-faster the further it leans (`Tuning.stick_*`). A quick tap clicks. The ring is centred on
-the `.occlusion` region iOS reports, or on the board's guessed `camera` box until that's
-measured on the device.
+`duo-closed.toml` sets `camera_button = true`: the camera cutout's corner is dead glass for
+keys, so the app's menu (Arrange, Pause, Back trackpad, Computers) sits in a glass ring round
+it, and the keys keep 2 mm of glass clear round the ring. The ring is centred on the
+`.occlusion` region iOS reports, or on the board's guessed `camera` box until that's measured
+on the device.
+
+The pointing stick (`Stick`) is off by default: there wasn't room to roll a finger in the
+corner. Turn it on in Arrange and drag it wherever there's glass.

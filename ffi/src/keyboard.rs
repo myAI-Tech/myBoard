@@ -384,6 +384,9 @@ pub struct Picture {
     pub stick: Option<Frame>,
     /// The glass the keys may be arranged on (the screen below the top bar).
     pub area: Frame,
+    /// The app's menu button, a circle round the camera (on the closed Duo); `None`: the menu
+    /// is in the top bar.
+    pub menu_button: Option<Frame>,
     /// What fills the free glass round the keys: trackpads, the Touch Bar, gesture buttons.
     pub tiles: Vec<TileView>,
 }
@@ -561,6 +564,7 @@ impl State {
                 trackpad_mode: false,
                 stick: None,
                 area: empty,
+                menu_button: None,
                 tiles: vec![],
             };
         };
@@ -597,6 +601,7 @@ impl State {
             bar: self.bar_frame(board),
             trackpad: l.trackpad.iter().copied().map(Frame::from).collect(),
             area: self.area().into(),
+            menu_button: l.menu.map(Frame::from),
             tiles: l
                 .tiles
                 .iter()

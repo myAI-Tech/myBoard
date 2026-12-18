@@ -190,21 +190,21 @@ fn keys_fill_the_width_and_centre_vertically() {
 }
 
 #[test]
-fn the_closed_duo_rings_its_camera_with_a_pointing_stick() {
-    // The stick sits on the camera the screen reports (here a 40 pt hole bottom right), the
-    // keys keep clear of it, and a touch on the ring lands on the stick, not a key.
+fn the_closed_duo_puts_its_menu_button_round_the_camera_with_glass_kept_clear() {
+    // The button sits on the camera the screen reports (here a 40 pt hole bottom right), and
+    // the keys keep a margin of glass round it.
     let lib = Library::builtin();
     let board = lib.board("duo-closed").unwrap();
     let screen = Screen { size: DUO_CLOSED.size, points_per_mm: 6.0, hinge: None };
     let camera = Rect::new(780.0 - 50.0, 360.0 - 50.0, 40.0, 40.0);
     let l = layout::layout(board, &screen, &[camera]);
-    let stick = l.stick.expect("the closed Duo has a stick");
-    assert_eq!((stick.centre.x, stick.centre.y), (camera.mid_x(), camera.mid_y()));
-    assert!(stick.ring > 20.0 && stick.reach > stick.ring);
-    assert!(l.clear && l.keys.iter().all(|k| !k.rect.intersects(&stick.clear)));
-    let on_ring = myboard_core::geometry::Point::new(stick.centre.x - stick.ring, stick.centre.y);
-    assert_eq!(l.zone_at(on_ring), layout::Zone::Stick);
+    let menu = l.menu.expect("the closed Duo has its menu round the camera");
+    assert!((menu.mid_x() - camera.mid_x()).abs() < 1e-9 && (menu.mid_y() - camera.mid_y()).abs() < 1e-9);
+    assert!(menu.width > camera.width);
+    let clear = menu.inset(-6.0, -6.0); // at least 1 mm of glass round it
+    assert!(l.clear && l.keys.iter().all(|k| !k.rect.intersects(&clear)));
     assert!(!l.cramped, "keys still at least 9 mm");
+    assert!(l.stick.is_none(), "the stick is off until turned on in Arrange");
     // Boards without one have none.
-    assert!(layout::layout(lib.board("split").unwrap(), &screen, &[camera]).stick.is_none());
+    assert!(layout::layout(lib.board("split").unwrap(), &screen, &[camera]).menu.is_none());
 }

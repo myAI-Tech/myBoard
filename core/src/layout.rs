@@ -119,6 +119,9 @@ pub struct Layout {
     pub cramped: bool,
     /// The pointing stick, on boards that have one and a screen with a camera to ring.
     pub stick: Option<Stick>,
+    /// The app's menu button, a circle round the camera (its square here), on boards that
+    /// want one: the camera's corner is dead glass for keys anyway, so it holds the menu.
+    pub menu: Option<Rect>,
     /// What fills the free glass (once arranged; see [`crate::tiles`]). The trackpad tiles'
     /// rectangles are also in `trackpad`.
     pub tiles: Vec<PlacedTile>,
@@ -143,6 +146,10 @@ pub struct Stick {
 const STICK_RING_MM: f64 = 2.0;
 /// Touches this far outside the ring still land on the stick (unless they're on a key), mm.
 const STICK_REACH_MM: f64 = 2.0;
+/// The menu button's ring round the camera, and the glass kept clear round it, mm.
+const MENU_RING_MM: f64 = 2.5;
+const MENU_CLEAR_MM: f64 = 2.0;
+
 /// Keys keep this far outside the ring, mm.
 const STICK_CLEAR_MM: f64 = 0.5;
 
@@ -217,13 +224,23 @@ pub fn layout(board: &Board, screen: &Screen, reserved: &[Rect]) -> Layout {
         .flatten()
         .map(|camera| stick_round(camera, screen.points_per_mm));
 
-    // Everything keys must stay off: the app's rectangles, the board's corner boxes, and the
-    // stick's reach.
+    // Or a menu button round it: the cutout plus a ring, with glass kept clear round that.
+    let camera = reserved.first().copied().or(guessed_camera);
+    let menu = camera.filter(|_| board.camera_button).map(|c| {
+        let r = c.width.max(c.height) / 2.0 + MENU_RING_MM * screen.points_per_mm;
+        Rect::new(c.mid_x() - r, c.mid_y() - r, 2.0 * r, 2.0 * r)
+    });
+    let menu_clear =
+        menu.map(|m| m.inset(-MENU_CLEAR_MM * screen.points_per_mm, -MENU_CLEAR_MM * screen.points_per_mm));
+
+    // Everything keys must stay off: the app's rectangles, the board's corner boxes, the
+    // stick's reach, and the glass round the menu button.
     let avoided: Vec<Rect> = reserved
         .iter()
         .copied()
         .chain(board.reserves.iter().filter_map(|r| corner_rect(r.area, screen.size)))
         .chain(stick.map(|s| s.clear))
+        .chain(menu_clear)
         .collect();
 
     // 2. The trackpad's share comes off the top.
@@ -260,6 +277,7 @@ pub fn layout(board: &Board, screen: &Screen, reserved: &[Rect]) -> Layout {
         pitch: placed.pitch,
         row_height: placed.row_height,
         stick,
+        menu,
         tiles: Vec::new(),
     }
 }
