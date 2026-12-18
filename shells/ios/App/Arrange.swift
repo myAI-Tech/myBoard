@@ -28,6 +28,8 @@ enum Arrangements {
         var joinSpace: Bool?
         var stick: Bool?
         var stickX, stickY: Double?
+        /// Each spot's tile, by name ("touchBar"); missing is the default.
+        var tiles: [String: String]?
     }
 
     private static func key(_ p: Posture) -> String { "arrangement.\(p)" }
@@ -36,22 +38,88 @@ enum Arrangements {
         guard let data = UserDefaults.standard.data(forKey: key(p)),
               let s = try? JSONDecoder().decode(Saved.self, from: data) else { return nil }
         return Arrangement(scale: s.scale, dx: s.dx, dy: s.dy, gap: s.gap, trackpad: s.trackpad, width: s.width, fan: s.fan, joinSpace: s.joinSpace,
-                           stick: s.stick, stickX: s.stickX, stickY: s.stickY)
+                           stick: s.stick, stickX: s.stickX, stickY: s.stickY,
+                           tileAbove: tile(s.tiles?["above"]), tileBelow: tile(s.tiles?["below"]),
+                           tileLeft: tile(s.tiles?["left"]), tileRight: tile(s.tiles?["right"]),
+                           tileBetween: tile(s.tiles?["between"]))
     }
 
     /// `nil` forgets it: the board goes back to how its file has it.
     static func save(_ a: Arrangement?, for p: Posture) {
         guard let a else { return UserDefaults.standard.removeObject(forKey: key(p)) }
         let s = Saved(scale: a.scale, dx: a.dx, dy: a.dy, gap: a.gap, trackpad: a.trackpad, width: a.width, fan: a.fan, joinSpace: a.joinSpace,
-                      stick: a.stick, stickX: a.stickX, stickY: a.stickY)
+                      stick: a.stick, stickX: a.stickX, stickY: a.stickY,
+                      tiles: [("above", a.tileAbove), ("below", a.tileBelow), ("left", a.tileLeft),
+                              ("right", a.tileRight), ("between", a.tileBetween)]
+                          .reduce(into: [String: String]()) { d, p in if let t = p.1 { d[p.0] = t.name } })
         UserDefaults.standard.set(try? JSONEncoder().encode(s), forKey: key(p))
+    }
+
+    private static func tile(_ name: String?) -> TileKind? { TileKind.all.first { $0.name == name } }
+}
+
+extension TileKind {
+    static let all: [TileKind] = [.trackpad, .touchBar, .gestures, .empty]
+    /// Its name on disk.
+    var name: String { "\(self)" }
+    /// What Arrange calls it.
+    var title: String {
+        switch self {
+        case .trackpad: "Trackpad"
+        case .touchBar: "Touch Bar"
+        case .gestures: "Gesture keys"
+        case .empty: "Nothing"
+        }
+    }
+}
+
+extension Arrangement {
+    /// This arrangement with `spot` holding `tile`.
+    func with(_ spot: SpotKind, _ tile: TileKind) -> Arrangement {
+        var a = self
+        switch spot {
+        case .above: a.tileAbove = tile
+        case .below: a.tileBelow = tile
+        case .left: a.tileLeft = tile
+        case .right: a.tileRight = tile
+        case .between: a.tileBetween = tile
+        }
+        return a
+    }
+}
+
+/// While arranging: a chip on each spot of free glass, to choose what goes there.
+struct ArrangeSpots: View {
+    let model: KeyboardModel
+
+    var body: some View {
+        ZStack(alignment: .topLeading) {
+            ForEach(Array(model.picture.tiles.enumerated()), id: \.offset) { _, t in
+                Menu {
+                    ForEach(TileKind.all, id: \.self) { kind in
+                        Button { model.arrange(model.arrangement.with(t.spot, kind)) } label: {
+                            if kind == t.tile { Label(kind.title, systemImage: "checkmark") } else { Text(kind.title) }
+                        }
+                    }
+                } label: {
+                    Label(t.tile.title, systemImage: "square.grid.2x2")
+                        .font(.caption.bold())
+                        .padding(.horizontal, 10).padding(.vertical, 6)
+                        .background(.ultraThinMaterial, in: Capsule())
+                }
+                .fixedSize()
+                .position(x: t.frame.rect.midX, y: t.frame.rect.midY)
+            }
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
     }
 }
 
 extension Arrangement {
     /// As the board file has it.
     static let asDesigned = Arrangement(scale: 1, dx: 0, dy: 0, gap: nil, trackpad: nil, width: nil, fan: nil, joinSpace: nil,
-                                       stick: nil, stickX: nil, stickY: nil)
+                                       stick: nil, stickX: nil, stickY: nil, tileAbove: nil, tileBelow: nil,
+                                       tileLeft: nil, tileRight: nil, tileBetween: nil)
 }
 
 /// Laid over the board while arranging, instead of the touch surface: one finger drags the

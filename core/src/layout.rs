@@ -26,6 +26,7 @@
 use crate::dsl::{Anchor, Board, Corner, Edge, Fit, Half, Part, ReserveArea, Side, TrackpadPlace};
 use crate::geometry::{Point, Rect, Size};
 use crate::keys::KeyId;
+use crate::tiles::{Action, PlacedTile};
 
 /// Space between each half and a physical hinge, points.
 pub const HINGE_PAD: f64 = 6.0;
@@ -88,6 +89,8 @@ pub enum Zone {
     Trackpad,
     /// The pointing stick round the camera: hold and lean to move the pointer.
     Stick,
+    /// A button on a tile in the free glass (Touch Bar, gestures: see [`crate::tiles`]).
+    Tile(Action),
     /// The app's click buttons (drawn by the app, not laid out here yet).
     LeftClick,
     RightClick,
@@ -116,6 +119,9 @@ pub struct Layout {
     pub cramped: bool,
     /// The pointing stick, on boards that have one and a screen with a camera to ring.
     pub stick: Option<Stick>,
+    /// What fills the free glass (once arranged; see [`crate::tiles`]). The trackpad tiles'
+    /// rectangles are also in `trackpad`.
+    pub tiles: Vec<PlacedTile>,
 }
 
 /// A pointing stick on glass, ringed round the camera cutout, like the red nub between a
@@ -171,6 +177,9 @@ impl Layout {
         }
         if let Some(k) = self.keys.iter().find(|k| k.contains(p, 0.0)) {
             return Zone::Key(k.key);
+        }
+        if let Some(b) = self.tiles.iter().flat_map(|t| &t.buttons).find(|b| b.rect.contains(p)) {
+            return Zone::Tile(b.action);
         }
         if self.stick.is_some_and(|s| p.distance(s.centre) <= s.reach) {
             return Zone::Stick;
@@ -251,6 +260,7 @@ pub fn layout(board: &Board, screen: &Screen, reserved: &[Rect]) -> Layout {
         pitch: placed.pitch,
         row_height: placed.row_height,
         stick,
+        tiles: Vec::new(),
     }
 }
 

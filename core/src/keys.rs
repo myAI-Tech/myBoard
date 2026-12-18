@@ -77,6 +77,19 @@ pub enum KeyId {
     Comma,
     Period,
     Slash,
+    /// The function keys, for the Touch Bar strip (`tiles.rs`).
+    F1,
+    F2,
+    F3,
+    F4,
+    F5,
+    F6,
+    F7,
+    F8,
+    F9,
+    F10,
+    F11,
+    F12,
 }
 
 /// The facts about one key: one row of the table in [`KeyId::facts`].
@@ -111,7 +124,7 @@ pub const ALL: &[KeyId] = {
         Esc, Digit1, Digit2, Digit3, Digit4, Digit5, Digit6, Digit7, Digit8, Digit9, Digit0, Backspace, A, B, C, D, E,
         F, G, H, I, J, K, L, M, N, O, P, Q, R, S, T, U, V, W, X, Y, Z, Tab, Sym, Num, Shift, Ctrl, Alt, AltRight,
         Cmd, Space, Enter, Left, Right, Up, Down, Grave, Minus, Equal, BracketLeft, BracketRight, Backslash,
-        Semicolon, Quote, Comma, Period, Slash,
+        Semicolon, Quote, Comma, Period, Slash, F1, F2, F3, F4, F5, F6, F7, F8, F9, F10, F11, F12,
     ]
 };
 
@@ -184,6 +197,18 @@ impl KeyId {
             Comma => typing("comma", 0x36, ',', '<'),
             Period => typing("period", 0x37, '.', '>'),
             Slash => typing("slash", 0x38, '/', '?'),
+            F1 => control("f1", 0x3A),
+            F2 => control("f2", 0x3B),
+            F3 => control("f3", 0x3C),
+            F4 => control("f4", 0x3D),
+            F5 => control("f5", 0x3E),
+            F6 => control("f6", 0x3F),
+            F7 => control("f7", 0x40),
+            F8 => control("f8", 0x41),
+            F9 => control("f9", 0x42),
+            F10 => control("f10", 0x43),
+            F11 => control("f11", 0x44),
+            F12 => control("f12", 0x45),
         }
     }
 
@@ -310,6 +335,8 @@ pub fn mac_virtual_key(usage: u16) -> Option<u16> {
         0x31 => 42, 0x36 => 43, 0x38 => 44, 0x11 => 45, 0x10 => 46, 0x37 => 47, 0x2B => 48, 0x2C => 49,
         0x35 => 50, 0x2A => 51, 0x29 => 53, 0xE3 => 55, 0xE1 => 56, 0xE2 => 58, 0xE0 => 59, 0xE6 => 61,
         0x50 => 123, 0x4F => 124, 0x51 => 125, 0x52 => 126,
+        // F1 to F12.
+        0x3A => 122, 0x3B => 120, 0x3C => 99, 0x3D => 118, 0x3E => 96, 0x3F => 97, 0x40 => 98, 0x41 => 100, 0x42 => 101, 0x43 => 109, 0x44 => 103, 0x45 => 111,
         _ => return None,
     })
 }

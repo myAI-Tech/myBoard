@@ -1,0 +1,272 @@
+//! Tiles: what goes in the free glass round the keys.
+//!
+//! Once the keys are placed, the glass left over splits into **spots**: above the board, below
+//! it, either side, and between the halves. Each spot holds one **tile**, chosen in Arrange:
+//!
+//! | tile        | what it is                                                            |
+//! |-------------|-----------------------------------------------------------------------|
+//! | Trackpad    | a trackpad area (the default, as before)                              |
+//! | Touch Bar   | Esc and F1 to F12 in a row, like the strip above a laptop's keys      |
+//! | Gestures    | buttons for the computer's own gestures: Mission Control, App Exposé, |
+//! |             | the desktop either side, Spotlight, switch app                        |
+//! | Empty       | plain glass                                                           |
+//!
+//! A tile is laid out into **buttons**, each with an [`Action`]: a key, a key with modifiers,
+//! or a swipe (which each host turns into its own gesture, so the phone needn't know which OS
+//! it's talking to). Touches on a button go to the reducer as [`crate::layout::Zone::Tile`].
+//!
+//! Pure functions: [`spots`] finds the free glass, [`place`] fills it.
+
+use crate::dsl::Side;
+use crate::geometry::Rect;
+use crate::keys::{KeyId, Modifiers};
+use crate::layout::PlacedKey;
+use crate::protocol::Direction;
+
+/// Where on the free glass a tile can go.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub enum Spot {
+    Above,
+    Below,
+    Left,
+    Right,
+    Between,
+}
+
+/// What a spot holds.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum Tile {
+    Empty,
+    Trackpad,
+    TouchBar,
+    Gestures,
+}
+
+impl Tile {
+    /// Every tile, in the order Arrange offers them.
+    pub const ALL: [Tile; 4] = [Tile::Trackpad, Tile::TouchBar, Tile::Gestures, Tile::Empty];
+
+    /// Part of the Pro unlock. None of these yet; macros and machine info will be.
+    pub fn is_pro(self) -> bool {
+        false
+    }
+}
+
+/// The tile chosen for each spot; `None` means the default (a trackpad, if the board has
+/// trackpad areas turned on). Plain fields, so an arrangement stays a small `Copy` value.
+#[derive(Debug, Clone, Copy, PartialEq, Default)]
+pub struct Tiles {
+    pub above: Option<Tile>,
+    pub below: Option<Tile>,
+    pub left: Option<Tile>,
+    pub right: Option<Tile>,
+    pub between: Option<Tile>,
+}
+
+impl Tiles {
+    pub fn get(&self, s: Spot) -> Option<Tile> {
+        match s {
+            Spot::Above => self.above,
+            Spot::Below => self.below,
+            Spot::Left => self.left,
+            Spot::Right => self.right,
+            Spot::Between => self.between,
+        }
+    }
+
+    /// The same, with `s` set to `t`.
+    pub fn with(self, s: Spot, t: Option<Tile>) -> Tiles {
+        match s {
+            Spot::Above => Tiles { above: t, ..self },
+            Spot::Below => Tiles { below: t, ..self },
+            Spot::Left => Tiles { left: t, ..self },
+            Spot::Right => Tiles { right: t, ..self },
+            Spot::Between => Tiles { between: t, ..self },
+        }
+    }
+}
+
+/// What a tile's button does.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Action {
+    /// A key, as if typed on the board (with whatever modifiers are held there).
+    Key(KeyId),
+    /// A key with these modifiers added (Cmd+Space).
+    Chord(KeyId, Modifiers),
+    /// A three-finger swipe: the host does its own gesture (Mission Control for up).
+    Swipe(Direction),
+}
+
+/// One button on a tile.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Button {
+    pub rect: Rect,
+    /// A short word for the cap, and an SF Symbol name the iPhone app may draw instead.
+    pub label: &'static str,
+    pub symbol: Option<&'static str>,
+    pub action: Action,
+}
+
+/// A tile in its spot, with its buttons laid out.
+#[derive(Debug, Clone, PartialEq)]
+pub struct PlacedTile {
+    pub spot: Spot,
+    pub tile: Tile,
+    pub rect: Rect,
+    pub buttons: Vec<Button>,
+}
+
+/// The free glass round the keys, as spots. `margin` keeps a little glass between the keys and
+/// any tile (so a tap that just missed a key still types it); spots smaller than `smallest`
+/// either way are left out.
+pub fn spots(keys: &[PlacedKey], area: Rect, margin: f64, smallest: f64) -> Vec<(Spot, Rect)> {
+    let bounds = |it: &mut dyn Iterator<Item = &PlacedKey>| it.map(|k| k.rect).reduce(|a, b| a.union(&b));
+    let Some(board) = bounds(&mut keys.iter()) else { return Vec::new() };
+    let m = margin;
+    let above = Rect::new(area.x, area.y, area.width, board.y - m - area.y);
+    let below = Rect::new(area.x, board.max_y() + m, area.width, area.max_y() - board.max_y() - m);
+    let left = Rect::new(area.x, board.y, board.x - m - area.x, board.height);
+    let right = Rect::new(board.max_x() + m, board.y, area.max_x() - board.max_x() - m, board.height);
+    let half = |s: Side| bounds(&mut keys.iter().filter(move |k| k.side == s));
+    let between = match (half(Side::Left), half(Side::Right)) {
+        (Some(l), Some(r)) if r.x - l.max_x() > 2.0 * m => {
+            let (top, bottom) = (l.y.min(r.y), l.max_y().max(r.max_y()));
+            Some((Spot::Between, Rect::new(l.max_x() + m, top, r.x - l.max_x() - 2.0 * m, bottom - top)))
+        }
+        _ => None,
+    };
+    [(Spot::Above, above), (Spot::Below, below), (Spot::Left, left), (Spot::Right, right)]
+        .into_iter()
+        .chain(between)
+        .filter(|(_, r)| r.width >= smallest && r.height >= smallest)
+        .collect()
+}
+
+/// Fills each spot with its tile (or `default`), and lays out the tile's buttons. `pitch` is
+/// one key unit: buttons are never bigger than a key and a half.
+pub fn place(spots: &[(Spot, Rect)], chosen: &Tiles, default: Tile, pitch: f64) -> Vec<PlacedTile> {
+    spots
+        .iter()
+        .map(|&(spot, rect)| {
+            let tile = chosen.get(spot).unwrap_or(default);
+            PlacedTile { spot, tile, rect, buttons: buttons(tile, rect, pitch) }
+        })
+        .collect()
+}
+
+/// The touch bar: Esc, then F1 to F12.
+const TOUCH_BAR: [(KeyId, &str); 13] = {
+    use KeyId::*;
+    [
+        (Esc, "esc"),
+        (F1, "F1"),
+        (F2, "F2"),
+        (F3, "F3"),
+        (F4, "F4"),
+        (F5, "F5"),
+        (F6, "F6"),
+        (F7, "F7"),
+        (F8, "F8"),
+        (F9, "F9"),
+        (F10, "F10"),
+        (F11, "F11"),
+        (F12, "F12"),
+    ]
+};
+
+/// The gesture buttons: (word, symbol, action).
+const GESTURES: [(&str, &str, Action); 6] = [
+    ("Mission", "rectangle.3.group", Action::Swipe(Direction::Up)),
+    ("Windows", "rectangle.stack", Action::Swipe(Direction::Down)),
+    ("◀ Desk", "arrow.left.square", Action::Swipe(Direction::Right)),
+    ("Desk ▶", "arrow.right.square", Action::Swipe(Direction::Left)),
+    ("Search", "magnifyingglass", Action::Chord(KeyId::Space, Modifiers::COMMAND)),
+    ("Apps", "square.on.square", Action::Chord(KeyId::Tab, Modifiers::COMMAND)),
+];
+
+/// A tile's buttons, in a row along the spot's long side (a column in a tall spot), centred,
+/// as many as fit at a usable size.
+fn buttons(tile: Tile, rect: Rect, pitch: f64) -> Vec<Button> {
+    let all: Vec<(&'static str, Option<&'static str>, Action)> = match tile {
+        Tile::Empty | Tile::Trackpad => return Vec::new(),
+        Tile::TouchBar => TOUCH_BAR.iter().map(|&(k, word)| (word, None, Action::Key(k))).collect(),
+        Tile::Gestures => GESTURES.iter().map(|&(w, s, a)| (w, Some(s), a)).collect(),
+    };
+    let across = rect.width >= rect.height;
+    let (long, short) = if across { (rect.width, rect.height) } else { (rect.height, rect.width) };
+    let gap = pitch * 0.12;
+    // Thick as a key at most; as many as fit no narrower than 0.7 of a key.
+    let thick = short.min(pitch);
+    let fit = ((long + gap) / (pitch * 0.7 + gap)).floor().max(0.0) as usize;
+    let shown = &all[..all.len().min(fit)];
+    let n = shown.len() as f64;
+    let size = ((long - gap * (n - 1.0)) / n).min(pitch * 1.5);
+    let start = (long - (size * n + gap * (n - 1.0))) / 2.0;
+    shown
+        .iter()
+        .enumerate()
+        .map(|(i, &(label, symbol, action))| {
+            let along = start + i as f64 * (size + gap);
+            let rect = if across {
+                Rect::new(rect.x + along, rect.mid_y() - thick / 2.0, size, thick)
+            } else {
+                Rect::new(rect.mid_x() - thick / 2.0, rect.y + along, thick, size)
+            };
+            Button { rect, label, symbol, action }
+        })
+        .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn key(x: f64, y: f64, side: Side) -> PlacedKey {
+        PlacedKey { key: KeyId::A, side, rect: Rect::new(x, y, 40.0, 40.0), angle: 0.0 }
+    }
+
+    #[test]
+    fn spots_are_the_glass_round_the_keys() {
+        // Two halves on a 800 x 400 area, with room above, below and between.
+        let keys = [key(100.0, 150.0, Side::Left), key(140.0, 190.0, Side::Left), key(600.0, 150.0, Side::Right)];
+        let area = Rect::new(0.0, 0.0, 800.0, 400.0);
+        let found = spots(&keys, area, 10.0, 30.0);
+        let names: Vec<Spot> = found.iter().map(|s| s.0).collect();
+        assert_eq!(names, vec![Spot::Above, Spot::Below, Spot::Left, Spot::Right, Spot::Between]);
+        for (_, r) in &found {
+            assert!(keys.iter().all(|k| !k.rect.intersects(r)), "a spot is on a key");
+        }
+    }
+
+    #[test]
+    fn tiles_fill_spots_and_their_buttons_stay_inside() {
+        let strip = Rect::new(0.0, 0.0, 800.0, 50.0);
+        let column = Rect::new(0.0, 60.0, 60.0, 300.0);
+        let spots = [(Spot::Above, strip), (Spot::Between, column)];
+        let chosen = Tiles::default().with(Spot::Above, Some(Tile::TouchBar)).with(Spot::Between, Some(Tile::Gestures));
+        let placed = place(&spots, &chosen, Tile::Trackpad, 50.0);
+        let bar = &placed[0];
+        assert_eq!(bar.tile, Tile::TouchBar);
+        assert_eq!(bar.buttons.first().map(|b| b.action), Some(Action::Key(KeyId::Esc)));
+        let gestures = &placed[1];
+        assert!(!gestures.buttons.is_empty() && gestures.buttons.len() <= GESTURES.len());
+        for t in &placed {
+            for (i, b) in t.buttons.iter().enumerate() {
+                assert!(t.rect.contains_rect(&b.rect), "{:?} sticks out of its spot", b.label);
+                assert!(t.buttons[i + 1..].iter().all(|o| !o.rect.intersects(&b.rect)));
+            }
+        }
+        // Unchosen spots get the default; a trackpad has no buttons.
+        let plain = place(&spots, &Tiles::default(), Tile::Trackpad, 50.0);
+        assert!(plain.iter().all(|t| t.tile == Tile::Trackpad && t.buttons.is_empty()));
+    }
+
+    #[test]
+    fn a_short_strip_shows_as_many_buttons_as_fit() {
+        let narrow = [(Spot::Above, Rect::new(0.0, 0.0, 200.0, 40.0))];
+        let chosen = Tiles::default().with(Spot::Above, Some(Tile::TouchBar));
+        let bar = &place(&narrow, &chosen, Tile::Empty, 50.0)[0];
+        assert!(bar.buttons.len() < TOUCH_BAR.len() && !bar.buttons.is_empty());
+        assert!(bar.buttons.iter().all(|b| b.rect.width >= 50.0 * 0.7 - 1e-9));
+    }
+}

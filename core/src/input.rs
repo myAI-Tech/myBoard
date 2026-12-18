@@ -33,6 +33,7 @@ use crate::layout::Zone;
 use crate::protocol::{Message, MouseButton};
 use crate::rearpad::Thumbs;
 use crate::theme::Feel;
+use crate::tiles::Action;
 use std::collections::{BTreeMap, BTreeSet};
 
 /// Keys or trackpad.
@@ -154,6 +155,8 @@ enum Finger {
     /// On the pointing stick: `origin` where it landed, `last` where it has rolled to, `tick`
     /// the last frame it moved the pointer.
     Stick { origin: Point, last: Point, down_at: f64, tick: f64, moved: bool },
+    /// Holding a key on a tile (a Touch Bar key, Cmd+Space): it lifts with the finger.
+    TileKey { usage: u16, mods: Modifiers },
     /// Holding a click button (drags when it moves).
     ClickButton { button: MouseButton, last: Point },
     /// Ignored until it lifts.
@@ -463,6 +466,21 @@ impl InputState {
                 self.fingers.insert(id, Finger::Ignored);
                 return Vec::new();
             }
+            // A tile's button: keys go down now and up on lift; a swipe happens at once.
+            Zone::Tile(action) => {
+                let (key, add) = match action {
+                    Action::Swipe(direction) => {
+                        self.fingers.insert(id, Finger::Ignored);
+                        return vec![Output::Send(Message::Swipe { fingers: 3, direction }), Output::Haptic];
+                    }
+                    Action::Key(k) => (k, Modifiers::NONE),
+                    Action::Chord(k, m) => (k, m),
+                };
+                let Some(usage) = key.usage() else { return Vec::new() };
+                let mods = self.modifiers() | add;
+                self.fingers.insert(id, Finger::TileKey { usage, mods });
+                return vec![key_msg(usage, mods, true), Output::Haptic];
+            }
             Zone::Stick => {
                 self.fingers.insert(id, Finger::Stick { origin: p, last: p, down_at: t, tick: t, moved: false });
                 return vec![Output::Haptic];
@@ -576,6 +594,7 @@ impl InputState {
                 self.fingers.insert(id, Finger::Space { down_at, start, last: p });
                 Vec::new()
             }
+            Finger::TileKey { .. } => Vec::new(),
             Finger::Stick { origin, down_at, tick, moved, .. } => {
                 let moved = moved || p.distance(origin) > threshold;
                 self.fingers.insert(id, Finger::Stick { origin, last: p, down_at, tick, moved });
@@ -635,6 +654,7 @@ impl InputState {
                 self.last_pointer_time = t;
                 vec![button_msg(button, false)]
             }
+            Finger::TileKey { usage, mods } => vec![key_msg(usage, mods, false)],
             // A quick tap on the stick clicks; a lean just stops.
             Finger::Stick { down_at, moved, .. } if !cancelled && !moved && t - down_at < self.tuning.tap_time => {
                 vec![button_msg(MouseButton::Left, true), button_msg(MouseButton::Left, false)]
@@ -924,6 +944,31 @@ mod tests {
                 Message::Button { button: MouseButton::Left, down: false }
             ]
         );
+    }
+
+    #[test]
+    fn tile_buttons_press_keys_chords_and_swipes() {
+        let mut s = InputState::default();
+        let f5 = Zone::Tile(Action::Key(KeyId::F5));
+        let usage = KeyId::F5.usage().unwrap();
+        assert_eq!(run(&mut s, touch(1, Phase::Began, 10.0, 10.0, 0.0, f5)), vec![key(usage, Modifiers::NONE, true)]);
+        assert_eq!(run(&mut s, touch(1, Phase::Ended, 10.0, 10.0, 0.1, f5)), vec![key(usage, Modifiers::NONE, false)]);
+        let search = Zone::Tile(Action::Chord(KeyId::Space, Modifiers::COMMAND));
+        let space = KeyId::Space.usage().unwrap();
+        assert_eq!(
+            run(&mut s, touch(2, Phase::Began, 10.0, 10.0, 1.0, search)),
+            vec![key(space, Modifiers::COMMAND, true)]
+        );
+        assert_eq!(
+            run(&mut s, touch(2, Phase::Ended, 10.0, 10.0, 1.1, search)),
+            vec![key(space, Modifiers::COMMAND, false)]
+        );
+        let mission = Zone::Tile(Action::Swipe(crate::protocol::Direction::Up));
+        assert_eq!(
+            run(&mut s, touch(3, Phase::Began, 10.0, 10.0, 2.0, mission)),
+            vec![Message::Swipe { fingers: 3, direction: crate::protocol::Direction::Up }]
+        );
+        assert!(run(&mut s, touch(3, Phase::Ended, 10.0, 10.0, 2.1, mission)).is_empty());
     }
 
     #[test]

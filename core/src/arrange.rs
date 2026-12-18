@@ -22,6 +22,7 @@ use crate::dsl::Side;
 use crate::geometry::{Point, Rect};
 use crate::keys::KeyId;
 use crate::layout::{Layout, MIN_TRACKPAD, PlacedKey, Stick};
+use crate::tiles::{self, Tile, Tiles};
 
 /// Glass left beside the keys when they're made as wide as they go, points.
 const WIDEN_MARGIN: f64 = 8.0;
@@ -51,6 +52,9 @@ pub struct Arrangement {
     /// With the thumb arc, one space bar joining the halves along the bottom instead of one
     /// under each thumb (not across a hinge). `None` is one each.
     pub join_space: Option<bool>,
+    /// What each spot of free glass holds (`tiles.rs`): unset spots get a trackpad (if
+    /// `trackpad` is on) or nothing.
+    pub tiles: Tiles,
     /// The pointing stick shown or hidden: `None` as the board has it (round the camera on
     /// the closed Duo, none elsewhere).
     pub stick: Option<bool>,
@@ -71,6 +75,7 @@ impl Default for Arrangement {
             width: None,
             fan: None,
             join_space: None,
+            tiles: Tiles::default(),
             stick: None,
             stick_at: None,
         }
@@ -130,8 +135,11 @@ pub fn arrange(l: &Layout, area: Rect, board_has_trackpad: bool, a: &Arrangement
 
     // 4. Trackpad areas in the glass left over.
     let board = bounds(&keys).unwrap_or_default();
-    let trackpad =
-        if a.trackpad.unwrap_or(board_has_trackpad) { free_strips(&keys, board, area, pitch) } else { Vec::new() };
+    // 4. The free glass: each spot gets its tile (a trackpad by default, if they're on).
+    let default = if a.trackpad.unwrap_or(board_has_trackpad) { Tile::Trackpad } else { Tile::Empty };
+    let tiles =
+        tiles::place(&tiles::spots(&keys, area, pitch * TRACKPAD_MARGIN, MIN_TRACKPAD), &a.tiles, default, pitch);
+    let trackpad: Vec<Rect> = tiles.iter().filter(|t| t.tile == Tile::Trackpad).map(|t| t.rect).collect();
 
     // 5. The stick: where it was dragged, else round the camera, else in the free glass.
     let stick = a.stick.unwrap_or(l.stick.is_some()).then(|| {
@@ -155,6 +163,7 @@ pub fn arrange(l: &Layout, area: Rect, board_has_trackpad: bool, a: &Arrangement
 
     Layout {
         stick,
+        tiles,
         clear: !keys.iter().any(|k| l.avoided.iter().any(|r| k.rect.intersects(r))),
         pitch,
         row_height: l.row_height * scale,
@@ -302,29 +311,6 @@ fn bounds(keys: &[PlacedKey]) -> Option<Rect> {
 
 fn bounds_of<'a>(keys: impl Iterator<Item = &'a PlacedKey>) -> Option<Rect> {
     keys.map(|k| k.rect).reduce(|a, b| a.union(&b))
-}
-
-/// The strips of `area` round the keys, a margin away from them: above, below, left, right,
-/// and between the halves when they're split far enough apart. Thin slivers are left out.
-fn free_strips(keys: &[PlacedKey], board: Rect, area: Rect, pitch: f64) -> Vec<Rect> {
-    let m = pitch * TRACKPAD_MARGIN;
-    let above = Rect::new(area.x, area.y, area.width, board.y - m - area.y);
-    let below = Rect::new(area.x, board.max_y() + m, area.width, area.max_y() - board.max_y() - m);
-    let left = Rect::new(area.x, board.y, board.x - m - area.x, board.height);
-    let right = Rect::new(board.max_x() + m, board.y, area.max_x() - board.max_x() - m, board.height);
-    let side = |s| bounds_of(keys.iter().filter(|k| k.side == s));
-    let between = match (side(Side::Left), side(Side::Right)) {
-        (Some(l), Some(r)) if r.x - l.max_x() > 2.0 * m => {
-            let (top, bottom) = (l.y.min(r.y), l.max_y().max(r.max_y()));
-            Some(Rect::new(l.max_x() + m, top, r.x - l.max_x() - 2.0 * m, bottom - top))
-        }
-        _ => None,
-    };
-    [above, below, left, right]
-        .into_iter()
-        .chain(between)
-        .filter(|r| r.width >= MIN_TRACKPAD && r.height >= MIN_TRACKPAD)
-        .collect()
 }
 
 #[cfg(test)]
