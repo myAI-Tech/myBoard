@@ -498,7 +498,10 @@ impl State {
             // Arranged within the screen below the top bar (as the board has it, if never
             // arranged): that also fills the free glass with tiles.
             let a = self.arranged.get(&self.posture).copied().unwrap_or(Arrangement::DESIGNED);
-            arrange::arrange(&laid, self.area(), !self.board().trackpad.place.is_empty(), &a.into())
+            let (area, pad) = (self.area(), !self.board().trackpad.place.is_empty());
+            // A mistake in arranging must never stop the app (it's always tested not to):
+            // if it ever does, show the board as the file has it instead.
+            std::panic::catch_unwind(|| arrange::arrange(&laid, area, pad, &a.into())).unwrap_or(laid.clone())
         });
     }
 

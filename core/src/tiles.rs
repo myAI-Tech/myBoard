@@ -185,6 +185,15 @@ pub fn place(
                     Rect::new(rect.x, rect.y, strip, rect.height),
                     Some(Rect::new(rect.x + strip, rect.y, rect.width - strip, rect.height)),
                 ),
+                // Between the halves, the buttons' own block at the top; below it, the default
+                // (a square of trackpad under the gesture keys, say).
+                Spot::Between => match grid(count(tile), rect, pitch) {
+                    Some(g) if g.block(pitch * END).height < rect.height - pitch * 1.5 => {
+                        let top = Rect::new(rect.x, rect.y, rect.width, g.block(pitch * END).height);
+                        (top, Some(Rect::new(rect.x, top.max_y(), rect.width, rect.max_y() - top.max_y())))
+                    }
+                    _ => (rect, None),
+                },
                 _ => (rect, None),
             };
             let main = clear(near).map(|r| PlacedTile { spot, tile, rect: r, buttons: buttons(tile, r, pitch) });
@@ -217,6 +226,15 @@ pub fn clear_of(r: Rect, keep_off: Rect) -> Option<Rect> {
         Rect::new(r.x, r.y, r.width, keep_off.y - r.y)
     };
     (cut.width > 0.0 && cut.height > 0.0).then_some(cut)
+}
+
+/// How many buttons a tile has.
+fn count(tile: Tile) -> usize {
+    match tile {
+        Tile::Empty | Tile::Trackpad => 0,
+        Tile::TouchBar => TOUCH_BAR.len(),
+        Tile::Gestures => GESTURES.len(),
+    }
 }
 
 /// How deep a strip of buttons is, in keys.
@@ -252,40 +270,93 @@ const GESTURES: [(&str, &str, Action); 6] = [
     ("Apps", "square.on.square", Action::Chord(KeyId::Tab, Modifiers::COMMAND)),
 ];
 
-/// A tile's buttons, in a row along the spot's long side (a column in a tall spot), centred,
-/// as many as fit at a usable size.
+/// A tile's buttons in a grid that fits the spot: one row along a wide strip, a column (or
+/// two, or a 2×3 block) in the narrow glass between split halves. Of every way to arrange
+/// them, the one with the biggest buttons wins; if even the best is smaller than
+/// [`SMALLEST`] of a key, as many as fit at that size are shown.
 fn buttons(tile: Tile, rect: Rect, pitch: f64) -> Vec<Button> {
     let all: Vec<(&'static str, Option<&'static str>, Action)> = match tile {
         Tile::Empty | Tile::Trackpad => return Vec::new(),
         Tile::TouchBar => TOUCH_BAR.iter().map(|&(k, word)| (word, None, Action::Key(k))).collect(),
         Tile::Gestures => GESTURES.iter().map(|&(w, s, a)| (w, Some(s), a)).collect(),
     };
-    let across = rect.width >= rect.height;
-    // Glass at both ends, as the keys have.
-    let end = pitch * 0.25;
-    let rect = if across { rect.inset(end, 0.0) } else { rect.inset(0.0, end) };
-    let (long, short) = if across { (rect.width, rect.height) } else { (rect.height, rect.width) };
-    let gap = pitch * 0.12;
-    // Thick as a key at most; as many as fit no narrower than 0.6 of a key.
-    let thick = short.min(pitch);
-    let fit = ((long + gap) / (pitch * 0.6 + gap)).floor().max(0.0) as usize;
-    let shown = &all[..all.len().min(fit)];
-    let n = shown.len() as f64;
-    let size = ((long - gap * (n - 1.0)) / n).min(pitch * 1.5);
-    let start = (long - (size * n + gap * (n - 1.0))) / 2.0;
-    shown
-        .iter()
+    let Some(g) = grid(all.len(), rect, pitch) else { return Vec::new() };
+    all.iter()
+        .take(g.cols * g.rows)
         .enumerate()
         .map(|(i, &(label, symbol, action))| {
-            let along = start + i as f64 * (size + gap);
-            let rect = if across {
-                Rect::new(rect.x + along, rect.mid_y() - thick / 2.0, size, thick)
-            } else {
-                Rect::new(rect.mid_x() - thick / 2.0, rect.y + along, thick, size)
-            };
+            let (col, row) = ((i % g.cols) as f64, (i / g.cols) as f64);
+            let rect = Rect::new(g.x + col * (g.w + g.gap), g.y + row * (g.h + g.gap), g.w, g.h);
             Button { rect, label, symbol, action }
         })
         .collect()
+}
+
+/// Buttons are never smaller than this share of a key either way.
+const SMALLEST: f64 = 0.55;
+
+/// A grid of buttons: where its first button sits, each button's size, and the gap.
+#[derive(Debug, Clone, Copy)]
+struct Grid {
+    cols: usize,
+    rows: usize,
+    x: f64,
+    y: f64,
+    w: f64,
+    h: f64,
+    gap: f64,
+}
+
+impl Grid {
+    /// The whole block, end margins included.
+    fn block(&self, end: f64) -> Rect {
+        let (w, h) = (self.cols as f64, self.rows as f64);
+        Rect::new(
+            self.x - end,
+            self.y - end,
+            w * self.w + (w - 1.0) * self.gap + 2.0 * end,
+            h * self.h + (h - 1.0) * self.gap + 2.0 * end,
+        )
+    }
+}
+
+/// Glass at a grid's edges, as the keys have, in keys.
+const END: f64 = 0.2;
+
+/// The best grid for `n` buttons in `rect`, centred, or `None` if not even one fits.
+fn grid(n: usize, rect: Rect, pitch: f64) -> Option<Grid> {
+    let gap = pitch * 0.12;
+    // Glass at the ends of the long side (the spot's own margin covers the other).
+    let end = pitch * END;
+    let inner = if rect.width >= rect.height { rect.inset(end, 0.0) } else { rect.inset(0.0, end) };
+    // Buttons at most a key tall and a key and a half wide.
+    let cell = |cols: usize, rows: usize| {
+        let (c, r) = (cols as f64, rows as f64);
+        (((inner.width - gap * (c - 1.0)) / c).min(pitch * 1.5), ((inner.height - gap * (r - 1.0)) / r).min(pitch))
+    };
+    let small = pitch * SMALLEST;
+    // Every shape that holds all `n`; the biggest buttons (by their smaller side) win, and
+    // between two as big, the smaller block (more glass left for the trackpad).
+    let block = |cols: usize, rows: usize, (w, h): (f64, f64)| (cols as f64 * (w + gap)) * (rows as f64 * (h + gap));
+    let best = (1..=n)
+        .map(|cols| (cols, n.div_ceil(cols)))
+        .map(|(cols, rows)| (cols, rows, cell(cols, rows)))
+        .filter(|&(_, _, (w, h))| w >= small && h >= small)
+        .max_by(|a, b| {
+            let size = |x: &(usize, usize, (f64, f64))| (x.2.0.min(x.2.1) * 100.0).round();
+            size(a).total_cmp(&size(b)).then(block(b.0, b.1, b.2).total_cmp(&block(a.0, a.1, a.2)))
+        });
+    // None holds them all: as many as fit at the smallest size, along the long side.
+    let (cols, rows, (w, h)) = best.or_else(|| {
+        let fit = |len: f64| ((len + gap) / (small + gap)).floor().max(0.0) as usize;
+        let (cols, rows) = (fit(inner.width).min(n), fit(inner.height));
+        let (cols, rows) = if inner.width >= inner.height { (cols, rows.min(1)) } else { (cols.min(1), rows.min(n)) };
+        (cols > 0 && rows > 0).then(|| (cols, rows, cell(cols, rows)))
+    })?;
+    let (c, r) = (cols as f64, rows as f64);
+    let (bw, bh) = (c * w + (c - 1.0) * gap, r * h + (r - 1.0) * gap);
+    let (x, y) = (inner.mid_x() - bw / 2.0, inner.mid_y() - bh / 2.0);
+    Some(Grid { cols, rows, x, y, w, h, gap })
 }
 
 #[cfg(test)]
@@ -339,11 +410,29 @@ mod tests {
     }
 
     #[test]
+    fn between_the_halves_buttons_make_a_block_with_trackpad_below() {
+        // A column two keys wide: the gesture keys as a 2 x 3 block at the top, the rest a
+        // trackpad; and all of esc to F12 fit, in two columns.
+        let column = [(Spot::Between, Rect::new(0.0, 0.0, 110.0, 400.0))];
+        let gestures = Tiles::default().with(Spot::Between, Some(Tile::Gestures));
+        let placed = place(&column, &gestures, Tile::Trackpad, 50.0, None);
+        assert_eq!(placed.len(), 2);
+        let (block, pad) = (&placed[0], &placed[1]);
+        assert_eq!(block.buttons.len(), 6);
+        let cols = block.buttons.iter().filter(|b| (b.rect.y - block.buttons[0].rect.y).abs() < 1e-9).count();
+        assert_eq!(cols, 2, "two across, three down");
+        assert!(pad.tile == Tile::Trackpad && pad.rect.y >= block.rect.max_y() - 1e-9 && pad.rect.height > 150.0);
+        let bar = Tiles::default().with(Spot::Between, Some(Tile::TouchBar));
+        let keys = &place(&column, &bar, Tile::Trackpad, 50.0, None)[0];
+        assert_eq!(keys.buttons.len(), TOUCH_BAR.len(), "esc to F12, none dropped");
+    }
+
+    #[test]
     fn a_short_strip_shows_as_many_buttons_as_fit() {
         let narrow = [(Spot::Above, Rect::new(0.0, 0.0, 200.0, 40.0))];
         let chosen = Tiles::default().with(Spot::Above, Some(Tile::TouchBar));
         let bar = &place(&narrow, &chosen, Tile::Empty, 50.0, None)[0];
         assert!(bar.buttons.len() < TOUCH_BAR.len() && !bar.buttons.is_empty());
-        assert!(bar.buttons.iter().all(|b| b.rect.width >= 50.0 * 0.6 - 1e-9));
+        assert!(bar.buttons.iter().all(|b| b.rect.width >= 50.0 * SMALLEST - 1e-9));
     }
 }

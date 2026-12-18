@@ -127,8 +127,10 @@ struct PairSheet: View {
     /// computer that drew this QR code. The key is kept under the name the computer gave.
     private func fill(_ link: PairLink) {
         code = link.code
-        chosen = link.name
         address = link.addresses.first ?? ""
+        // Tick a listed computer only when there's no address to go by: by name it could be
+        // the wrong one.
+        chosen = address.isEmpty ? link.name : nil
         pendingName = link.name
     }
 
