@@ -316,6 +316,8 @@ pub struct Cap {
     /// A word ("return") rather than one character: draw it at the smaller label size.
     pub is_word: bool,
     pub pressed: bool,
+    /// Part of a handle pair being held or dragged (G+H, 1+0): draw a soft accent.
+    pub accent: bool,
     /// Shift, Sym and Num carry a small lamp: lit when caps lock or the layer is on.
     pub lamp: Option<bool>,
     /// Turned this far about its middle, radians, clockwise: 0 unless the board is in the
@@ -528,6 +530,7 @@ impl State {
         let board = self.board();
         let shifted = self.input.modifiers().contains(Modifiers::SHIFT);
         let pressed = self.input.pressed();
+        let accented = handles::accented(&pressed, self.grab.map(|g| g.grab.handle));
         let caps = l
             .keys
             .iter()
@@ -544,6 +547,7 @@ impl State {
                     is_word: legend.chars().count() > 1,
                     legend,
                     pressed: pressed.contains(&k.key),
+                    accent: accented.contains(&k.key),
                     lamp,
                     angle: k.angle,
                 }

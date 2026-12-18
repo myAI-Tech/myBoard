@@ -253,6 +253,16 @@ private struct KeyCap: View {
                     .lineLimit(1)
                     .padding(.horizontal, 3)
             }
+            // A handle pair (G+H, 1+0) held together: a soft accent, so it's clear they're a combo.
+            .overlay {
+                if cap.accent {
+                    RoundedRectangle(cornerRadius: pitch * look.corner)
+                        .fill(Color(look.accent).opacity(0.18))
+                        .overlay(RoundedRectangle(cornerRadius: pitch * look.corner)
+                            .strokeBorder(Color(look.accent).opacity(0.7), lineWidth: 1.5))
+                        .shadow(color: Color(look.accent).opacity(0.5), radius: 6)
+                }
+            }
             .place(cap.frame.rect, turned: cap.angle)
     }
 }
