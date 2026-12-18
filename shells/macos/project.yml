@@ -32,6 +32,8 @@ targets:
         PRODUCT_BUNDLE_IDENTIFIER: org.myai.myboard.mac
         PRODUCT_NAME: myBoard
         MARKETING_VERSION: "0.1"
+        # "my" on a keycap (App/Assets.xcassets, drawn by shells/icon/make-icons.swift).
+        ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
         CURRENT_PROJECT_VERSION: "1"
         # Posting key and mouse events to other apps isn't allowed in the App Sandbox; the
         # app is signed for direct download instead (docs/BRIDGE.md, "Shipping the Mac helper").

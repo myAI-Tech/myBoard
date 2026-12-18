@@ -45,6 +45,8 @@ targets:
         PRODUCT_BUNDLE_IDENTIFIER: org.myai.myboard
         PRODUCT_NAME: myBoard
         TARGETED_DEVICE_FAMILY: "1,2"
+        # "my" on a keycap (App/Assets.xcassets, drawn by shells/icon/make-icons.swift).
+        ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
         MARKETING_VERSION: "0.1"
         CURRENT_PROJECT_VERSION: "1"
         # The Rust core: its C header and module map, and the library for this platform.
