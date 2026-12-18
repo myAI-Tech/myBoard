@@ -270,6 +270,9 @@ pub struct Board {
     pub inherits_layers: Option<String>,
     /// A pointing stick ringed round the camera cutout (see [`crate::layout::Stick`]).
     pub stick: bool,
+    /// The app's menu button ringed round the camera cutout, with glass kept clear round it
+    /// (see [`crate::layout::Layout::menu`]).
+    pub camera_button: bool,
 }
 
 impl Board {
@@ -315,6 +318,8 @@ struct RawBoard {
     inherits_layers: Option<String>,
     #[serde(default)]
     stick: bool,
+    #[serde(default)]
+    camera_button: bool,
     #[serde(default, rename = "half")]
     halves: Vec<RawHalf>,
     #[serde(default, rename = "reserve")]
@@ -397,6 +402,7 @@ fn board_from_raw(raw: RawBoard) -> Result<Board, DslError> {
         reserves,
         trackpad: raw.trackpad,
         stick: raw.stick,
+        camera_button: raw.camera_button,
         layers,
         inherits_layers: raw.inherits_layers,
     })
