@@ -96,72 +96,77 @@ pub fn arrange(l: &Layout, area: Rect, board_has_trackpad: bool, a: &Arrangement
     let scale = a.scale.clamp(MIN_SCALE, 1.0);
     let pitch = l.pitch * scale;
 
-    // 1. Split or join (not across a hinge: the halves stay on their panels).
-    let panel_hinge = l.hinge.is_some_and(|h| h.height > h.width);
-    let keys = match a.gap {
-        Some(gap) if !panel_hinge => regap(&l.keys, gap.max(0.0) * l.pitch),
-        _ => l.keys.clone(),
-    };
+    // Steps 1 to 3 place the keys on `area`; done again on the glass beside the menu ring
+    // (the closed Duo's camera) if they'd land on it, as Full screen and the arc can.
+    let place_keys = |area: Rect| -> Vec<PlacedKey> {
+        // 1. Split or join (not across a hinge: the halves stay on their panels).
+        let panel_hinge = l.hinge.is_some_and(|h| h.height > h.width);
+        let keys = match a.gap {
+            Some(gap) if !panel_hinge => regap(&l.keys, gap.max(0.0) * l.pitch),
+            _ => l.keys.clone(),
+        };
 
-    // 2. Size, about the board's centre; across a hinge, each half about its hinge edge, so
-    //    it stays hugging the hinge rather than sliding onto it.
-    let all = bounds(&keys).unwrap_or_default();
-    let side = |s| bounds_of(keys.iter().filter(|k| k.side == s));
-    // Wider only as far as the glass goes: each half to its own panel's outer edge across a
-    // hinge, or the whole board to the screen's edges.
-    let room = |space: f64, keys: f64| if keys > 0.0 { (space - WIDEN_MARGIN) / keys } else { 1.0 };
-    let widest = match (panel_hinge, l.hinge, side(Side::Left), side(Side::Right)) {
-        (true, Some(h), Some(lh), Some(rh)) => {
-            room(h.x - area.x, lh.width).min(room(area.max_x() - h.max_x(), rh.width))
-        }
-        _ => room(area.width, all.width),
-    };
-    // (The thumb arc places keys itself, out to the panel's edges: let it stretch that far.)
-    let fanned = a.fan == Some(true);
-    let widest = if fanned { widest.max(1.0 / FAN_ACROSS) } else { widest };
-    let width = a.width.unwrap_or(1.0).clamp(MIN_SCALE, (widest / scale).max(MIN_SCALE));
-    // Taller only as far as the glass goes, top to bottom.
-    let tallest = room(area.height, all.height);
-    let tallest = if fanned { tallest.max(1.0 / FAN_UP) } else { tallest };
-    let height = a.height.unwrap_or(1.0).clamp(MIN_SCALE, (tallest / scale).max(MIN_SCALE));
-    let pivot = |s: Side| match (panel_hinge, s, side(s)) {
-        (true, Side::Left, Some(half)) => Point::new(half.max_x(), all.mid_y()),
-        (true, Side::Right, Some(half)) => Point::new(half.x, all.mid_y()),
-        _ => Point::new(all.mid_x(), all.mid_y()),
-    };
-    let keys: Vec<PlacedKey> = keys
-        .iter()
-        .map(|k| PlacedKey { rect: scaled(k.rect, pivot(k.side), scale * width, scale * height), ..*k })
-        .collect();
+        // 2. Size, about the board's centre; across a hinge, each half about its hinge edge, so
+        //    it stays hugging the hinge rather than sliding onto it.
+        let all = bounds(&keys).unwrap_or_default();
+        let side = |s| bounds_of(keys.iter().filter(|k| k.side == s));
+        // Wider only as far as the glass goes: each half to its own panel's outer edge across a
+        // hinge, or the whole board to the screen's edges.
+        let room = |space: f64, keys: f64| if keys > 0.0 { (space - WIDEN_MARGIN) / keys } else { 1.0 };
+        let widest = match (panel_hinge, l.hinge, side(Side::Left), side(Side::Right)) {
+            (true, Some(h), Some(lh), Some(rh)) => {
+                room(h.x - area.x, lh.width).min(room(area.max_x() - h.max_x(), rh.width))
+            }
+            _ => room(area.width, all.width),
+        };
+        // (The thumb arc places keys itself, out to the panel's edges: let it stretch that far.)
+        let fanned = a.fan == Some(true);
+        let widest = if fanned { widest.max(1.0 / FAN_ACROSS) } else { widest };
+        let width = a.width.unwrap_or(1.0).clamp(MIN_SCALE, (widest / scale).max(MIN_SCALE));
+        // Taller only as far as the glass goes, top to bottom.
+        let tallest = room(area.height, all.height);
+        let tallest = if fanned { tallest.max(1.0 / FAN_UP) } else { tallest };
+        let height = a.height.unwrap_or(1.0).clamp(MIN_SCALE, (tallest / scale).max(MIN_SCALE));
+        let pivot = |s: Side| match (panel_hinge, s, side(s)) {
+            (true, Side::Left, Some(half)) => Point::new(half.max_x(), all.mid_y()),
+            (true, Side::Right, Some(half)) => Point::new(half.x, all.mid_y()),
+            _ => Point::new(all.mid_x(), all.mid_y()),
+        };
+        let keys: Vec<PlacedKey> = keys
+            .iter()
+            .map(|k| PlacedKey { rect: scaled(k.rect, pivot(k.side), scale * width, scale * height), ..*k })
+            .collect();
 
-    // 3. Move, then keep every key on the usable area. (Or fan each half round its thumb,
-    //    which places the keys itself.)
-    let moved = shift(&keys, a.dx, a.dy);
-    let keys = match bounds(&moved) {
-        _ if a.fan == Some(true) => {
-            let fanned = fan(&keys, area, l.hinge.filter(|_| panel_hinge), scale * width, scale * height);
-            if a.join_space == Some(true) && !panel_hinge { joined_space(fanned) } else { fanned }
+        // 3. Move, then keep every key on the usable area. (Or fan each half round its thumb,
+        //    which places the keys itself.)
+        let moved = shift(&keys, a.dx, a.dy);
+        match bounds(&moved) {
+            _ if a.fan == Some(true) => {
+                let fanned = fan(&keys, area, l.hinge.filter(|_| panel_hinge), scale * width, scale * height);
+                if a.join_space == Some(true) && !panel_hinge { joined_space(fanned) } else { fanned }
+            }
+            Some(b) => shift(
+                &moved,
+                back_inside(b.x, b.width, area.x, area.width),
+                back_inside(b.y, b.height, area.y, area.height),
+            ),
+            None => moved,
         }
-        Some(b) => shift(
-            &moved,
-            back_inside(b.x, b.width, area.x, area.width),
-            back_inside(b.y, b.height, area.y, area.height),
-        ),
-        None => moved,
     };
+    let keep_off = l.menu.map(|m| m.inset(-pitch * 0.2, -pitch * 0.2));
+    let mut keys = place_keys(area);
+    if let Some(k) = keep_off
+        && keys.iter().any(|key| key.rect.intersects(&k))
+    {
+        keys = place_keys(beside(area, k));
+    }
 
     // 4. The free glass: each spot gets its tile (a trackpad by default, if they're on). A spot
     //    that runs into the menu button (the closed Duo's camera ring) stops short of it.
     let board = bounds(&keys).unwrap_or_default();
     let default = if a.trackpad.unwrap_or(board_has_trackpad) { Tile::Trackpad } else { Tile::Empty };
-    let spots: Vec<_> = tiles::spots(&keys, area, pitch * TRACKPAD_MARGIN, MIN_TRACKPAD)
-        .into_iter()
-        .filter_map(|(spot, r)| {
-            let r = l.menu.map_or(Some(r), |m| clear_of(r, m.inset(-pitch * 0.2, -pitch * 0.2)))?;
-            (r.width >= MIN_TRACKPAD && r.height >= MIN_TRACKPAD).then_some((spot, r))
-        })
-        .collect();
-    let tiles = tiles::place(&spots, &a.tiles, default, pitch);
+    let spots = tiles::spots(&keys, area, pitch * TRACKPAD_MARGIN, MIN_TRACKPAD);
+    let tiles = tiles::place(&spots, &a.tiles, default, pitch, keep_off);
     let trackpad: Vec<Rect> = tiles.iter().filter(|t| t.tile == Tile::Trackpad).map(|t| t.rect).collect();
 
     // 5. The stick: where it was dragged, else round the camera, else in the free glass.
@@ -341,24 +346,18 @@ fn with_mode(l: &Layout, area: Rect, a: &Arrangement) -> Arrangement {
     }
 }
 
-/// `r` cut back along its length so it stops short of `keep_off`, from whichever end that's
-/// nearer; `r` as it is if they don't meet.
-fn clear_of(r: Rect, keep_off: Rect) -> Option<Rect> {
-    if !r.intersects(&keep_off) {
-        return Some(r);
-    }
-    let cut = if r.width >= r.height {
-        if keep_off.mid_x() < r.mid_x() {
-            Rect::new(keep_off.max_x(), r.y, r.max_x() - keep_off.max_x(), r.height)
-        } else {
-            Rect::new(r.x, r.y, keep_off.x - r.x, r.height)
-        }
-    } else if keep_off.mid_y() < r.mid_y() {
-        Rect::new(r.x, keep_off.max_y(), r.width, r.max_y() - keep_off.max_y())
-    } else {
-        Rect::new(r.x, r.y, r.width, keep_off.y - r.y)
-    };
-    (cut.width > 0.0 && cut.height > 0.0).then_some(cut)
+/// The biggest part of `area` left beside `r`: below it, above it, or to either side.
+fn beside(area: Rect, r: Rect) -> Rect {
+    [
+        Rect::new(area.x, r.max_y(), area.width, area.max_y() - r.max_y()),
+        Rect::new(area.x, area.y, area.width, r.y - area.y),
+        Rect::new(r.max_x(), area.y, area.max_x() - r.max_x(), area.height),
+        Rect::new(area.x, area.y, r.x - area.x, area.height),
+    ]
+    .into_iter()
+    .filter(|b| b.width > 0.0 && b.height > 0.0)
+    .max_by(|a, b| (a.width * a.height).total_cmp(&(b.width * b.height)))
+    .unwrap_or(area)
 }
 
 /// Key widths between the halves as laid out now; `None` for a board in one block.
@@ -544,13 +543,13 @@ mod tests {
     #[test]
     fn strips_stop_short_of_the_menu_button() {
         let strip = Rect::new(0.0, 0.0, 800.0, 40.0);
-        let left = clear_of(strip, Rect::new(-10.0, -10.0, 60.0, 60.0)).unwrap();
+        let left = tiles::clear_of(strip, Rect::new(-10.0, -10.0, 60.0, 60.0)).unwrap();
         assert_eq!((left.x, left.max_x()), (50.0, 800.0));
-        let right = clear_of(strip, Rect::new(760.0, 0.0, 60.0, 60.0)).unwrap();
+        let right = tiles::clear_of(strip, Rect::new(760.0, 0.0, 60.0, 60.0)).unwrap();
         assert_eq!((right.x, right.max_x()), (0.0, 760.0));
         let column = Rect::new(0.0, 0.0, 40.0, 400.0);
-        assert_eq!(clear_of(column, Rect::new(0.0, -10.0, 50.0, 60.0)).unwrap().y, 50.0);
-        assert_eq!(clear_of(strip, Rect::new(0.0, 100.0, 10.0, 10.0)), Some(strip), "apart: untouched");
+        assert_eq!(tiles::clear_of(column, Rect::new(0.0, -10.0, 50.0, 60.0)).unwrap().y, 50.0);
+        assert_eq!(tiles::clear_of(strip, Rect::new(0.0, 100.0, 10.0, 10.0)), Some(strip), "apart: untouched");
     }
 
     #[test]
@@ -600,6 +599,31 @@ mod tests {
     }
 
     /// The Duo opened flat: the split board, a half each side of the hinge.
+    #[test]
+    fn upright_on_the_closed_duo_keys_and_buttons_keep_off_the_camera_menu() {
+        // Upright, the camera is at the top: Full screen and the arc fill the glass, so they
+        // must step down below the menu ring; and a function row well below the ring keeps
+        // all its keys.
+        let lib = Library::builtin();
+        let screen = Screen { size: Size::new(540.0, 720.0), points_per_mm: 6.0, hinge: None };
+        let camera = Rect::new(250.0, 8.0, 40.0, 40.0);
+        let l = layout::layout(lib.board("duo-closed").unwrap(), &screen, &[camera]);
+        let menu = l.menu.expect("a menu ring round the camera");
+        let area = Rect::new(0.0, 0.0, 540.0, 720.0);
+        let off = |a: &Layout| a.keys.iter().all(|k| !k.rect.intersects(&menu));
+        let full = arrange(&l, area, true, &Arrangement { mode: Some(Mode::Full), ..Arrangement::default() });
+        assert!(off(&full), "Full screen clear of the ring");
+        assert!(full.board.height > area.height * 0.8, "and still nearly the whole glass");
+        let arc = Arrangement { fan: Some(true), width: Some(3.0), height: Some(3.0), ..Arrangement::default() };
+        assert!(off(&arrange(&l, area, true, &arc)), "the stretched arc clear of the ring");
+        // The function row above the keys: every key from esc to F12.
+        let tiles = Tiles::default().with(Spot::Above, Some(Tile::TouchBar));
+        let bar = arrange(&l, area, true, &Arrangement { tiles, ..Arrangement::default() });
+        let row = bar.tiles.iter().find(|t| t.tile == Tile::TouchBar).expect("a function row");
+        assert_eq!(row.buttons.len(), 13, "esc and F1 to F12");
+        assert!(row.buttons.iter().all(|b| !b.rect.intersects(&menu)));
+    }
+
     fn duo_open() -> (Layout, Rect) {
         let lib = Library::builtin();
         let hinge = Rect::new(418.0, 0.0, 24.0, 420.0);
