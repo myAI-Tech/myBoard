@@ -31,6 +31,7 @@ struct MyBoardMacApp: App {
 private struct Panel: View {
     let host: Host
     @State private var startAtLogin = SMAppService.mainApp.status == .enabled
+    @State private var confirmForget = false
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
@@ -45,11 +46,19 @@ private struct Panel: View {
             if let message = host.message {
                 Text(message).font(.callout).foregroundStyle(.secondary)
             }
+            if !host.running {
+                Button("Start again") { host.start() }
+            }
             Divider()
             Toggle("Start at login", isOn: $startAtLogin)
                 .onChange(of: startAtLogin) { setStartAtLogin(startAtLogin) }
             HStack {
-                Button("Forget paired phones") { host.forgetPhones() }
+                Button("Forget paired phones…") { confirmForget = true }
+                    .confirmationDialog("Forget every paired phone?", isPresented: $confirmForget) {
+                        Button("Forget all", role: .destructive) { host.forgetPhones() }
+                    } message: {
+                        Text("Each phone will need to pair again with a new code.")
+                    }
                 Spacer()
                 Button("Quit") { host.stop(); NSApp.terminate(nil) }
             }

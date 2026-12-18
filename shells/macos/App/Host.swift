@@ -30,6 +30,8 @@ final class Host {
             if process == nil { message = "The host is missing from the app. Build it again in Xcode." }
             return
         }
+        addresses = [] // the host says them again
+        message = nil
         let p = Process()
         p.executableURL = url
         p.arguments = ["--app"]
