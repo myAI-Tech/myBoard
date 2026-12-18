@@ -68,6 +68,10 @@ struct KeyboardScreen: View {
         .onReceive(NotificationCenter.default.publisher(for: UIApplication.didBecomeActiveNotification)) { _ in
             model.connection.useDefault()
         }
+        // Flipped over (same size, so no relayout): maybe another computer for this position.
+        .onReceive(NotificationCenter.default.publisher(for: UIDevice.orientationDidChangeNotification)) { _ in
+            model.positionChanged()
+        }
         .onReceive(NotificationCenter.default.publisher(for: UIApplication.didEnterBackgroundNotification)) { _ in
             BackCamera.shared.turnOff()
         }
@@ -207,6 +211,16 @@ struct KeyboardScreen: View {
                 Label(model.rearTrackpad ? "Back trackpad (on)" : "Back trackpad", systemImage: "hand.point.up.left")
             }
             Button { showPairing = true } label: { Label("Computers", systemImage: "desktopcomputer") }
+            // Turn the device into this position and it switches to the computer chosen here.
+            Picker(selection: Binding(
+                get: { Positions.computer(for: model.position) },
+                set: { Positions.set($0, for: model.position); model.connection.useDefault($0) })) {
+                Text("Don't switch").tag(String?.none)
+                ForEach(Keychain.computers(), id: \.self) { Text($0).tag(Optional($0)) }
+            } label: {
+                Label("Computer when \(Positions.title(model.position))", systemImage: "rectangle.2.swap")
+            }
+            .pickerStyle(.menu)
         } label: {
             face
         }

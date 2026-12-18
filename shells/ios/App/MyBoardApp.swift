@@ -8,6 +8,7 @@
 //   Connection.swift      finds your computer (Bonjour) and moves bytes over the socket
 //   PairSheet.swift       pair (scan the QR code or type the code) and switch computers
 //   Scanner.swift         scans the computer's pairing QR code (VisionKit, on the phone)
+//   Positions.swift      a computer for each way you hold it: open, closed, turned, flipped
 //   Shared.swift          what the widgets share with the app: computer names, the default
 //   Widgets/ (own target) the switcher and trackpad widgets
 //   BackPad.swift         the back trackpad test: a practice pad, and what iOS reports

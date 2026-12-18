@@ -68,6 +68,22 @@ final class KeyboardModel {
         keyboard.setPosture(posture: posture)
         keyboard.setScreen(screen: screen)
         picture = keyboard.picture()
+        positionChanged()
+    }
+
+    // MARK: A computer per position (Positions.swift)
+
+    /// The position now ("duoClosed.sideways").
+    private(set) var position = ""
+
+    /// Turned, opened, closed or flipped: switch to the computer chosen for this position.
+    func positionChanged() {
+        let now = Positions.current(keyboard.posture())
+        guard now != position else { return }
+        position = now
+        if let name = Positions.computer(for: now), name != connection.currentName, Keychain.key(for: name) != nil {
+            connection.connect(named: name)
+        }
     }
 
     // MARK: Arranging (Arrange.swift)
