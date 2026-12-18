@@ -146,9 +146,21 @@ pub fn spots(keys: &[PlacedKey], area: Rect, margin: f64, smallest: f64) -> Vec<
 /// one key unit: buttons are never bigger than a key and a half.
 ///
 /// A row of buttons needs only a strip: it sits against the keys (where a thumb already is),
-/// and the rest of a deep spot keeps the default (a trackpad, usually).
-pub fn place(spots: &[(Spot, Rect)], chosen: &Tiles, default: Tile, pitch: f64) -> Vec<PlacedTile> {
+/// and the rest of a deep spot keeps the default (a trackpad, usually). With `keep_off` (the
+/// closed Duo's camera menu ring), each piece stops short of it: the strip is cut first, so
+/// a ring far from the keys never shortens the row of buttons.
+pub fn place(
+    spots: &[(Spot, Rect)],
+    chosen: &Tiles,
+    default: Tile,
+    pitch: f64,
+    keep_off: Option<Rect>,
+) -> Vec<PlacedTile> {
     let strip = pitch * STRIP;
+    let clear = |r: Rect| match keep_off {
+        Some(k) => clear_of(r, k).filter(|r| r.width >= pitch * 0.5 && r.height >= pitch * 0.5),
+        None => Some(r),
+    };
     spots
         .iter()
         .flat_map(|&(spot, rect)| {
@@ -175,12 +187,36 @@ pub fn place(spots: &[(Spot, Rect)], chosen: &Tiles, default: Tile, pitch: f64) 
                 ),
                 _ => (rect, None),
             };
-            let main = PlacedTile { spot, tile, rect: near, buttons: buttons(tile, near, pitch) };
-            let leftover =
-                rest.map(|r| PlacedTile { spot, tile: default, rect: r, buttons: buttons(default, r, pitch) });
-            std::iter::once(main).chain(leftover)
+            let main = clear(near).map(|r| PlacedTile { spot, tile, rect: r, buttons: buttons(tile, r, pitch) });
+            let leftover = rest.and_then(clear).map(|r| PlacedTile {
+                spot,
+                tile: default,
+                rect: r,
+                buttons: buttons(default, r, pitch),
+            });
+            main.into_iter().chain(leftover)
         })
         .collect()
+}
+
+/// `r` cut back along its length so it stops short of `keep_off`, from whichever end that's
+/// nearer; `r` as it is if they don't meet.
+pub fn clear_of(r: Rect, keep_off: Rect) -> Option<Rect> {
+    if !r.intersects(&keep_off) {
+        return Some(r);
+    }
+    let cut = if r.width >= r.height {
+        if keep_off.mid_x() < r.mid_x() {
+            Rect::new(keep_off.max_x(), r.y, r.max_x() - keep_off.max_x(), r.height)
+        } else {
+            Rect::new(r.x, r.y, keep_off.x - r.x, r.height)
+        }
+    } else if keep_off.mid_y() < r.mid_y() {
+        Rect::new(r.x, keep_off.max_y(), r.width, r.max_y() - keep_off.max_y())
+    } else {
+        Rect::new(r.x, r.y, r.width, keep_off.y - r.y)
+    };
+    (cut.width > 0.0 && cut.height > 0.0).then_some(cut)
 }
 
 /// How deep a strip of buttons is, in keys.
@@ -230,9 +266,9 @@ fn buttons(tile: Tile, rect: Rect, pitch: f64) -> Vec<Button> {
     let rect = if across { rect.inset(end, 0.0) } else { rect.inset(0.0, end) };
     let (long, short) = if across { (rect.width, rect.height) } else { (rect.height, rect.width) };
     let gap = pitch * 0.12;
-    // Thick as a key at most; as many as fit no narrower than 0.7 of a key.
+    // Thick as a key at most; as many as fit no narrower than 0.6 of a key.
     let thick = short.min(pitch);
-    let fit = ((long + gap) / (pitch * 0.7 + gap)).floor().max(0.0) as usize;
+    let fit = ((long + gap) / (pitch * 0.6 + gap)).floor().max(0.0) as usize;
     let shown = &all[..all.len().min(fit)];
     let n = shown.len() as f64;
     let size = ((long - gap * (n - 1.0)) / n).min(pitch * 1.5);
@@ -279,7 +315,7 @@ mod tests {
         let column = Rect::new(0.0, 60.0, 60.0, 300.0);
         let spots = [(Spot::Above, strip), (Spot::Between, column)];
         let chosen = Tiles::default().with(Spot::Above, Some(Tile::TouchBar)).with(Spot::Between, Some(Tile::Gestures));
-        let placed = place(&spots, &chosen, Tile::Trackpad, 50.0);
+        let placed = place(&spots, &chosen, Tile::Trackpad, 50.0, None);
         let bar = &placed[0];
         assert_eq!(bar.tile, Tile::TouchBar);
         assert_eq!(bar.buttons.first().map(|b| b.action), Some(Action::Key(KeyId::Esc)));
@@ -293,12 +329,12 @@ mod tests {
         }
         // In a deep spot the strip sits against the keys and the rest stays the default.
         let deep = [(Spot::Above, Rect::new(0.0, 0.0, 800.0, 300.0))];
-        let split = place(&deep, &chosen, Tile::Trackpad, 50.0);
+        let split = place(&deep, &chosen, Tile::Trackpad, 50.0, None);
         assert_eq!(split.len(), 2);
         assert!(split[0].tile == Tile::TouchBar && (split[0].rect.max_y() - 300.0).abs() < 1e-9);
         assert!(split[0].rect.height < 100.0 && split[1].tile == Tile::Trackpad && split[1].rect.height > 200.0);
         // Unchosen spots get the default; a trackpad has no buttons.
-        let plain = place(&spots, &Tiles::default(), Tile::Trackpad, 50.0);
+        let plain = place(&spots, &Tiles::default(), Tile::Trackpad, 50.0, None);
         assert!(plain.iter().all(|t| t.tile == Tile::Trackpad && t.buttons.is_empty()));
     }
 
@@ -306,8 +342,8 @@ mod tests {
     fn a_short_strip_shows_as_many_buttons_as_fit() {
         let narrow = [(Spot::Above, Rect::new(0.0, 0.0, 200.0, 40.0))];
         let chosen = Tiles::default().with(Spot::Above, Some(Tile::TouchBar));
-        let bar = &place(&narrow, &chosen, Tile::Empty, 50.0)[0];
+        let bar = &place(&narrow, &chosen, Tile::Empty, 50.0, None)[0];
         assert!(bar.buttons.len() < TOUCH_BAR.len() && !bar.buttons.is_empty());
-        assert!(bar.buttons.iter().all(|b| b.rect.width >= 50.0 * 0.7 - 1e-9));
+        assert!(bar.buttons.iter().all(|b| b.rect.width >= 50.0 * 0.6 - 1e-9));
     }
 }
