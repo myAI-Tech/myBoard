@@ -52,6 +52,8 @@ pub struct Arrangement {
     /// With the thumb arc, one space bar joining the halves along the bottom instead of one
     /// under each thumb (not across a hinge). `None` is one each.
     pub join_space: Option<bool>,
+    /// The board's mode, picked in Arrange ([`Mode`]); `None` is as arranged by hand.
+    pub mode: Option<Mode>,
     /// What each spot of free glass holds (`tiles.rs`): unset spots get a trackpad (if
     /// `trackpad` is on) or nothing.
     pub tiles: Tiles,
@@ -76,6 +78,7 @@ impl Default for Arrangement {
             fan: None,
             join_space: None,
             tiles: Tiles::default(),
+            mode: None,
             stick: None,
             stick_at: None,
         }
@@ -85,6 +88,7 @@ impl Default for Arrangement {
 /// Applies `a` to a layout. `area` is the usable screen (below the top bar); `board_has_trackpad`
 /// is the board file's own choice, used when `a.trackpad` is `None`.
 pub fn arrange(l: &Layout, area: Rect, board_has_trackpad: bool, a: &Arrangement) -> Layout {
+    let a = &with_mode(l, area, a);
     let scale = a.scale.clamp(MIN_SCALE, 1.0);
     let pitch = l.pitch * scale;
 
@@ -257,6 +261,57 @@ fn joined_space(keys: Vec<PlacedKey>) -> Vec<PlacedKey> {
     keys.into_iter().map(|k| if k.key == KeyId::Space { PlacedKey { rect: bar, angle: 0.0, ..k } } else { k }).collect()
 }
 
+/// The board's four modes: the quick choices in Arrange, before any fine-tuning.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Mode {
+    /// One block, the halves touching (a bridge).
+    Bridge,
+    /// Two halves with glass between (that glass takes tiles: a trackpad, the Touch Bar).
+    Split,
+    /// The board on half the screen, by the right thumb; the other half is trackpad.
+    OneHand,
+    /// Keys as wide as the screen; hold the space bar (or any tile key) for the trackpad.
+    Full,
+}
+
+/// Split halves start this many keys apart.
+const SPLIT_GAP: f64 = 1.5;
+
+/// What a mode means as plain settings: the arrangement with the mode's choices filled in.
+/// The person's own size and tiles stay where the mode doesn't decide them.
+fn with_mode(l: &Layout, area: Rect, a: &Arrangement) -> Arrangement {
+    let Some(mode) = a.mode else { return *a };
+    let board = l.board;
+    match mode {
+        Mode::Bridge => Arrangement { gap: Some(0.0), ..*a },
+        Mode::Split => Arrangement { gap: Some(a.gap.filter(|g| *g > 0.5).unwrap_or(SPLIT_GAP)), ..*a },
+        Mode::Full => Arrangement {
+            gap: Some(0.0),
+            scale: 1.0,
+            width: Some(f64::MAX), // as wide as the glass goes (`arrange` stops it there)
+            dx: 0.0,
+            dy: 0.0,
+            fan: None,
+            trackpad: Some(false),
+            ..*a
+        },
+        Mode::OneHand => {
+            let scale = if board.width > 0.0 { (area.width * 0.5 / board.width).clamp(MIN_SCALE, 1.0) } else { 1.0 };
+            Arrangement {
+                gap: Some(0.0),
+                scale,
+                width: None,
+                fan: None,
+                // Centred on the right half, down at the bottom (kept on the glass by `arrange`).
+                dx: area.x + area.width * 0.75 - board.mid_x(),
+                dy: area.height,
+                trackpad: Some(true),
+                ..*a
+            }
+        }
+    }
+}
+
 /// Key widths between the halves as laid out now; `None` for a board in one block.
 pub fn halves_gap(l: &Layout) -> Option<f64> {
     let side = |s| bounds_of(l.keys.iter().filter(|k| k.side == s));
@@ -320,6 +375,7 @@ mod tests {
     use crate::geometry::Size;
     use crate::keys::KeyId;
     use crate::layout::{self, Screen};
+    use crate::tiles::Spot;
 
     /// The phone-sideways board on an 852 x 393 screen, under a 54 pt bar.
     fn slab() -> (Layout, Rect) {
@@ -417,6 +473,25 @@ mod tests {
         let split = arrange(&d, darea, true, &a);
         let s: Vec<_> = split.keys.iter().filter(|k| k.key == KeyId::Space).collect();
         assert_ne!(s[0].rect, s[1].rect);
+    }
+
+    #[test]
+    fn the_four_modes() {
+        let (l, area) = slab();
+        let mode = |m| arrange(&l, area, true, &Arrangement { mode: Some(m), ..Arrangement::default() });
+        // Bridge: one block. Split: glass between, filled with a trackpad.
+        assert!(halves_gap(&mode(Mode::Bridge)).unwrap() < 1e-6);
+        let split = mode(Mode::Split);
+        assert!((halves_gap(&split).unwrap() - SPLIT_GAP).abs() < 1e-6);
+        assert!(split.tiles.iter().any(|t| t.spot == Spot::Between));
+        // One hand: on the right half, the left half is trackpad.
+        let one = mode(Mode::OneHand);
+        assert!(one.board.x >= area.mid_x() - 1.0 && one.board.width <= area.width * 0.5 + 1.0);
+        assert!(one.trackpad.iter().any(|t| t.x <= area.x + 1.0 && t.width > area.width * 0.4));
+        // Full: as wide as the glass, no trackpad areas (hold space instead).
+        let full = mode(Mode::Full);
+        assert!(full.board.width > l.board.width && full.board.width >= area.width - 2.0 * WIDEN_MARGIN - 1.0);
+        assert!(full.trackpad.is_empty());
     }
 
     #[test]

@@ -30,6 +30,8 @@ enum Arrangements {
         var stickX, stickY: Double?
         /// Each spot's tile, by name ("touchBar"); missing is the default.
         var tiles: [String: String]?
+        /// The board's mode, by name ("split").
+        var mode: String?
     }
 
     private static func key(_ p: Posture) -> String { "arrangement.\(p)" }
@@ -41,7 +43,8 @@ enum Arrangements {
                            stick: s.stick, stickX: s.stickX, stickY: s.stickY,
                            tileAbove: tile(s.tiles?["above"]), tileBelow: tile(s.tiles?["below"]),
                            tileLeft: tile(s.tiles?["left"]), tileRight: tile(s.tiles?["right"]),
-                           tileBetween: tile(s.tiles?["between"]))
+                           tileBetween: tile(s.tiles?["between"]),
+                           mode: BoardMode.all.first { "\($0)" == s.mode })
     }
 
     /// `nil` forgets it: the board goes back to how its file has it.
@@ -51,11 +54,25 @@ enum Arrangements {
                       stick: a.stick, stickX: a.stickX, stickY: a.stickY,
                       tiles: [("above", a.tileAbove), ("below", a.tileBelow), ("left", a.tileLeft),
                               ("right", a.tileRight), ("between", a.tileBetween)]
-                          .reduce(into: [String: String]()) { d, p in if let t = p.1 { d[p.0] = t.name } })
+                          .reduce(into: [String: String]()) { d, p in if let t = p.1 { d[p.0] = t.name } },
+                      mode: a.mode.map { "\($0)" })
         UserDefaults.standard.set(try? JSONEncoder().encode(s), forKey: key(p))
     }
 
     private static func tile(_ name: String?) -> TileKind? { TileKind.all.first { $0.name == name } }
+}
+
+extension BoardMode {
+    static let all: [BoardMode] = [.bridge, .split, .oneHand, .full]
+    /// What Arrange calls it.
+    var title: String {
+        switch self {
+        case .bridge: "Bridge"
+        case .split: "Split"
+        case .oneHand: "One hand"
+        case .full: "Full screen"
+        }
+    }
 }
 
 extension TileKind {
@@ -123,7 +140,7 @@ extension Arrangement {
     /// As the board file has it.
     static let asDesigned = Arrangement(scale: 1, dx: 0, dy: 0, gap: nil, trackpad: nil, width: nil, fan: nil, joinSpace: nil,
                                        stick: nil, stickX: nil, stickY: nil, tileAbove: nil, tileBelow: nil,
-                                       tileLeft: nil, tileRight: nil, tileBetween: nil)
+                                       tileLeft: nil, tileRight: nil, tileBetween: nil, mode: nil)
 }
 
 /// Laid over the board while arranging, instead of the touch surface: one finger drags the
@@ -218,6 +235,7 @@ struct ArrangeSurface: UIViewRepresentable {
             next.dx = a.dx + move.width
             next.dy = a.dy + move.height
             next.scale = min(1, max(0.5, a.scale * zoom))
+            next.mode = nil // moved or sized by hand: no longer one of the modes
             model.arrange(next)
         }
 
@@ -263,6 +281,13 @@ struct ArrangeBar: View {
                 .lineLimit(1).minimumScaleFactor(0.6)
             Spacer(minLength: 4)
             Menu {
+                // The four modes first: the quick choice. Moving or sizing by hand after leaves it.
+                Picker("Mode", selection: Binding(
+                    get: { model.arrangement.mode },
+                    set: { m in model.arrange(with: { $0.mode = m }) })) {
+                    ForEach(BoardMode.all, id: \.self) { Text($0.title).tag(Optional($0)) }
+                }
+                Divider()
                 // A board in one block has no halves to split.
                 if let gap = pic.gap {
                     Button(gap > 0.25 ? "Join halves" : "Split halves") {
