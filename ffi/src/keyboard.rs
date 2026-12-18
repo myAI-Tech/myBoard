@@ -10,7 +10,7 @@
 //! spreads into layer switches or hotkeys.
 
 use crate::{Event, Frame};
-use myboard_core::arrange::{self, Arrangement as Arranged};
+use myboard_core::arrange::{self, Arrangement as Arranged, Mode as ArrangeMode};
 use myboard_core::dsl::{Board, Library, Posture as CorePosture, ReserveArea};
 use myboard_core::face;
 use myboard_core::geometry::{Point, Rect, Size};
@@ -124,6 +124,40 @@ pub struct Arrangement {
     pub tile_right: Option<TileKind>,
     #[uniffi(default = None)]
     pub tile_between: Option<TileKind>,
+    /// Bridge, split, one hand or full screen; `None` as arranged by hand.
+    #[uniffi(default = None)]
+    pub mode: Option<BoardMode>,
+}
+
+/// The board's four modes (`arrange.rs` `Mode`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, uniffi::Enum)]
+pub enum BoardMode {
+    Bridge,
+    Split,
+    OneHand,
+    Full,
+}
+
+impl From<BoardMode> for ArrangeMode {
+    fn from(m: BoardMode) -> ArrangeMode {
+        match m {
+            BoardMode::Bridge => ArrangeMode::Bridge,
+            BoardMode::Split => ArrangeMode::Split,
+            BoardMode::OneHand => ArrangeMode::OneHand,
+            BoardMode::Full => ArrangeMode::Full,
+        }
+    }
+}
+
+impl From<ArrangeMode> for BoardMode {
+    fn from(m: ArrangeMode) -> BoardMode {
+        match m {
+            ArrangeMode::Bridge => BoardMode::Bridge,
+            ArrangeMode::Split => BoardMode::Split,
+            ArrangeMode::OneHand => BoardMode::OneHand,
+            ArrangeMode::Full => BoardMode::Full,
+        }
+    }
 }
 
 /// A spot of free glass round the keys.
@@ -218,6 +252,7 @@ impl Arrangement {
         tile_left: None,
         tile_right: None,
         tile_between: None,
+        mode: None,
     };
 }
 
@@ -240,6 +275,7 @@ impl From<Arranged> for Arrangement {
             tile_left: a.tiles.left.map(TileKind::from),
             tile_right: a.tiles.right.map(TileKind::from),
             tile_between: a.tiles.between.map(TileKind::from),
+            mode: a.mode.map(BoardMode::from),
         }
     }
 }
@@ -257,6 +293,7 @@ impl From<Arrangement> for Arranged {
             join_space: a.join_space,
             stick: a.stick,
             stick_at: a.stick_x.zip(a.stick_y).map(|(x, y)| Point::new(x, y)),
+            mode: a.mode.map(ArrangeMode::from),
             tiles: Tiles {
                 above: a.tile_above.map(Tile::from),
                 below: a.tile_below.map(Tile::from),
@@ -644,6 +681,8 @@ impl State {
             gap: a.gap.map(|gap| gap.min(MAX_GAP)),
             // The core stops it at the glass's edges (`arrange`); here only the narrowest.
             width: a.width.map(|w| w.max(arrange::MIN_SCALE)),
+            // Tuned by hand now: the mode's own choices no longer apply.
+            mode: None,
             ..Arrangement::from(a)
         };
         self.arranged.insert(self.posture, a);
