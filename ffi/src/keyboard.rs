@@ -127,6 +127,10 @@ pub struct Arrangement {
     /// Bridge, split, one hand or full screen; `None` as arranged by hand.
     #[uniffi(default = None)]
     pub mode: Option<BoardMode>,
+    /// Keys shorter or taller than the board file has them (1+0 changes it); `None` is as it
+    /// has them.
+    #[uniffi(default = None)]
+    pub height: Option<f64>,
 }
 
 /// The board's four modes (`arrange.rs` `Mode`).
@@ -253,6 +257,7 @@ impl Arrangement {
         tile_right: None,
         tile_between: None,
         mode: None,
+        height: None,
     };
 }
 
@@ -276,6 +281,7 @@ impl From<Arranged> for Arrangement {
             tile_right: a.tiles.right.map(TileKind::from),
             tile_between: a.tiles.between.map(TileKind::from),
             mode: a.mode.map(BoardMode::from),
+            height: a.height,
         }
     }
 }
@@ -294,6 +300,7 @@ impl From<Arrangement> for Arranged {
             stick: a.stick,
             stick_at: a.stick_x.zip(a.stick_y).map(|(x, y)| Point::new(x, y)),
             mode: a.mode.map(ArrangeMode::from),
+            height: a.height,
             tiles: Tiles {
                 above: a.tile_above.map(Tile::from),
                 below: a.tile_below.map(Tile::from),
@@ -686,6 +693,7 @@ impl State {
             gap: a.gap.map(|gap| gap.min(MAX_GAP)),
             // The core stops it at the glass's edges (`arrange`); here only the narrowest.
             width: a.width.map(|w| w.max(arrange::MIN_SCALE)),
+            height: a.height.map(|h| h.max(arrange::MIN_SCALE)),
             // Tuned by hand now: the mode's own choices no longer apply.
             mode: None,
             ..Arrangement::from(a)

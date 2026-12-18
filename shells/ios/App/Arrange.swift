@@ -32,31 +32,35 @@ enum Arrangements {
         var tiles: [String: String]?
         /// The board's mode, by name ("split").
         var mode: String?
+        var height: Double?
     }
 
-    private static func key(_ p: Posture) -> String { "arrangement.\(p)" }
+    /// One arrangement per posture and orientation: sideways and upright are set up apart.
+    private static func key(_ p: Posture, _ wide: Bool) -> String { "arrangement.\(p).\(wide ? "wide" : "tall")" }
 
-    static func load(_ p: Posture) -> Arrangement? {
-        guard let data = UserDefaults.standard.data(forKey: key(p)),
+    static func load(_ p: Posture, wide: Bool) -> Arrangement? {
+        // Saved before orientations were kept apart: the posture's one arrangement.
+        let defaults = UserDefaults.standard
+        guard let data = defaults.data(forKey: key(p, wide)) ?? defaults.data(forKey: "arrangement.\(p)"),
               let s = try? JSONDecoder().decode(Saved.self, from: data) else { return nil }
         return Arrangement(scale: s.scale, dx: s.dx, dy: s.dy, gap: s.gap, trackpad: s.trackpad, width: s.width, fan: s.fan, joinSpace: s.joinSpace,
                            stick: s.stick, stickX: s.stickX, stickY: s.stickY,
                            tileAbove: tile(s.tiles?["above"]), tileBelow: tile(s.tiles?["below"]),
                            tileLeft: tile(s.tiles?["left"]), tileRight: tile(s.tiles?["right"]),
                            tileBetween: tile(s.tiles?["between"]),
-                           mode: BoardMode.all.first { "\($0)" == s.mode })
+                           mode: BoardMode.all.first { "\($0)" == s.mode }, height: s.height)
     }
 
     /// `nil` forgets it: the board goes back to how its file has it.
-    static func save(_ a: Arrangement?, for p: Posture) {
-        guard let a else { return UserDefaults.standard.removeObject(forKey: key(p)) }
+    static func save(_ a: Arrangement?, for p: Posture, wide: Bool) {
+        guard let a else { return UserDefaults.standard.removeObject(forKey: key(p, wide)) }
         let s = Saved(scale: a.scale, dx: a.dx, dy: a.dy, gap: a.gap, trackpad: a.trackpad, width: a.width, fan: a.fan, joinSpace: a.joinSpace,
                       stick: a.stick, stickX: a.stickX, stickY: a.stickY,
                       tiles: [("above", a.tileAbove), ("below", a.tileBelow), ("left", a.tileLeft),
                               ("right", a.tileRight), ("between", a.tileBetween)]
                           .reduce(into: [String: String]()) { d, p in if let t = p.1 { d[p.0] = t.name } },
-                      mode: a.mode.map { "\($0)" })
-        UserDefaults.standard.set(try? JSONEncoder().encode(s), forKey: key(p))
+                      mode: a.mode.map { "\($0)" }, height: a.height)
+        UserDefaults.standard.set(try? JSONEncoder().encode(s), forKey: key(p, wide))
     }
 
     private static func tile(_ name: String?) -> TileKind? { TileKind.all.first { $0.name == name } }
@@ -140,7 +144,7 @@ extension Arrangement {
     /// As the board file has it.
     static let asDesigned = Arrangement(scale: 1, dx: 0, dy: 0, gap: nil, trackpad: nil, width: nil, fan: nil, joinSpace: nil,
                                        stick: nil, stickX: nil, stickY: nil, tileAbove: nil, tileBelow: nil,
-                                       tileLeft: nil, tileRight: nil, tileBetween: nil, mode: nil)
+                                       tileLeft: nil, tileRight: nil, tileBetween: nil, mode: nil, height: nil)
 }
 
 /// Laid over the board while arranging, instead of the touch surface: one finger drags the

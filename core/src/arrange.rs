@@ -52,6 +52,9 @@ pub struct Arrangement {
     /// With the thumb arc, one space bar joining the halves along the bottom instead of one
     /// under each thumb (not across a hinge). `None` is one each.
     pub join_space: Option<bool>,
+    /// Keys shorter (down to [`MIN_SCALE`]) or taller (as far as the glass goes), on top of
+    /// `scale`: `None` is 1. What 1+0 changes.
+    pub height: Option<f64>,
     /// The board's mode, picked in Arrange ([`Mode`]); `None` is as arranged by hand.
     pub mode: Option<Mode>,
     /// What each spot of free glass holds (`tiles.rs`): unset spots get a trackpad (if
@@ -79,6 +82,7 @@ impl Default for Arrangement {
             join_space: None,
             tiles: Tiles::default(),
             mode: None,
+            height: None,
             stick: None,
             stick_at: None,
         }
@@ -112,21 +116,30 @@ pub fn arrange(l: &Layout, area: Rect, board_has_trackpad: bool, a: &Arrangement
         }
         _ => room(area.width, all.width),
     };
+    // (The thumb arc places keys itself, out to the panel's edges: let it stretch that far.)
+    let fanned = a.fan == Some(true);
+    let widest = if fanned { widest.max(1.0 / FAN_ACROSS) } else { widest };
     let width = a.width.unwrap_or(1.0).clamp(MIN_SCALE, (widest / scale).max(MIN_SCALE));
+    // Taller only as far as the glass goes, top to bottom.
+    let tallest = room(area.height, all.height);
+    let tallest = if fanned { tallest.max(1.0 / FAN_UP) } else { tallest };
+    let height = a.height.unwrap_or(1.0).clamp(MIN_SCALE, (tallest / scale).max(MIN_SCALE));
     let pivot = |s: Side| match (panel_hinge, s, side(s)) {
         (true, Side::Left, Some(half)) => Point::new(half.max_x(), all.mid_y()),
         (true, Side::Right, Some(half)) => Point::new(half.x, all.mid_y()),
         _ => Point::new(all.mid_x(), all.mid_y()),
     };
-    let keys: Vec<PlacedKey> =
-        keys.iter().map(|k| PlacedKey { rect: scaled(k.rect, pivot(k.side), scale * width, scale), ..*k }).collect();
+    let keys: Vec<PlacedKey> = keys
+        .iter()
+        .map(|k| PlacedKey { rect: scaled(k.rect, pivot(k.side), scale * width, scale * height), ..*k })
+        .collect();
 
     // 3. Move, then keep every key on the usable area. (Or fan each half round its thumb,
     //    which places the keys itself.)
     let moved = shift(&keys, a.dx, a.dy);
     let keys = match bounds(&moved) {
         _ if a.fan == Some(true) => {
-            let fanned = fan(&keys, area, l.hinge.filter(|_| panel_hinge), (scale * width).min(1.0));
+            let fanned = fan(&keys, area, l.hinge.filter(|_| panel_hinge), scale * width, scale * height);
             if a.join_space == Some(true) && !panel_hinge { joined_space(fanned) } else { fanned }
         }
         Some(b) => shift(
@@ -137,26 +150,18 @@ pub fn arrange(l: &Layout, area: Rect, board_has_trackpad: bool, a: &Arrangement
         None => moved,
     };
 
-    // 4. Trackpad areas in the glass left over.
+    // 4. The free glass: each spot gets its tile (a trackpad by default, if they're on). A spot
+    //    that runs into the menu button (the closed Duo's camera ring) stops short of it.
     let board = bounds(&keys).unwrap_or_default();
-    // 4. The free glass: each spot gets its tile (a trackpad by default, if they're on).
     let default = if a.trackpad.unwrap_or(board_has_trackpad) { Tile::Trackpad } else { Tile::Empty };
-    let tiles =
-        tiles::place(&tiles::spots(&keys, area, pitch * TRACKPAD_MARGIN, MIN_TRACKPAD), &a.tiles, default, pitch);
-    // Nothing on the glass round the menu button (the closed Duo's camera ring).
-    let tiles: Vec<_> = match l.menu {
-        Some(m) => {
-            let keep_off = m.inset(-pitch * 0.2, -pitch * 0.2);
-            tiles
-                .into_iter()
-                .map(|t| tiles::PlacedTile {
-                    buttons: t.buttons.into_iter().filter(|b| !b.rect.intersects(&keep_off)).collect(),
-                    ..t
-                })
-                .collect()
-        }
-        None => tiles,
-    };
+    let spots: Vec<_> = tiles::spots(&keys, area, pitch * TRACKPAD_MARGIN, MIN_TRACKPAD)
+        .into_iter()
+        .filter_map(|(spot, r)| {
+            let r = l.menu.map_or(Some(r), |m| clear_of(r, m.inset(-pitch * 0.2, -pitch * 0.2)))?;
+            (r.width >= MIN_TRACKPAD && r.height >= MIN_TRACKPAD).then_some((spot, r))
+        })
+        .collect();
+    let tiles = tiles::place(&spots, &a.tiles, default, pitch);
     let trackpad: Vec<Rect> = tiles.iter().filter(|t| t.tile == Tile::Trackpad).map(|t| t.rect).collect();
 
     // 5. The stick: where it was dragged, else round the camera, else in the free glass.
@@ -213,7 +218,7 @@ const FAN_KEY: f64 = 0.92;
 /// straight edges stay put, the far corner is pulled in along the arc, rows bow round the
 /// thumb, and each key turns to follow its row. Key order never changes, so typing is still
 /// by feel.
-fn fan(keys: &[PlacedKey], area: Rect, hinge: Option<Rect>, size: f64) -> Vec<PlacedKey> {
+fn fan(keys: &[PlacedKey], area: Rect, hinge: Option<Rect>, across: f64, up: f64) -> Vec<PlacedKey> {
     let half = |s| bounds_of(keys.iter().filter(|k| k.side == s));
     // Each half's panel: either side of the hinge, or of the middle.
     let (left_end, right_start) = hinge.map_or((area.mid_x(), area.mid_x()), |h| (h.x, h.max_x()));
@@ -230,7 +235,9 @@ fn fan(keys: &[PlacedKey], area: Rect, hinge: Option<Rect>, size: f64) -> Vec<Pl
         .map(|key| {
             let Some(h) = half(key.side) else { return *key };
             let left = key.side == Side::Left;
-            let (rx, ry) = (panel_width(key.side) * FAN_ACROSS * size, area.height * FAN_UP * size);
+            // Wider or taller (G+H, 1+0) stretch the arc, up to the panel's edges.
+            let panel = panel_width(key.side);
+            let (rx, ry) = ((panel * FAN_ACROSS * across).min(panel), (area.height * FAN_UP * up).min(area.height));
             // A point on the flat half to its place on the arc. Measured from the half's
             // bottom outer corner; that corner sits on the panel's.
             let bend = |p: Point| {
@@ -305,7 +312,8 @@ fn with_mode(l: &Layout, area: Rect, a: &Arrangement) -> Arrangement {
         Mode::Full => Arrangement {
             gap: Some(0.0),
             scale: 1.0,
-            width: Some(f64::MAX), // as wide as the glass goes (`arrange` stops it there)
+            width: Some(f64::MAX), // as wide and tall as the glass goes (`arrange` stops it there)
+            height: Some(f64::MAX),
             dx: 0.0,
             dy: 0.0,
             fan: None,
@@ -324,12 +332,33 @@ fn with_mode(l: &Layout, area: Rect, a: &Arrangement) -> Arrangement {
                 fan: None,
                 // Centred on the right half, down at the bottom (kept on the glass by `arrange`).
                 dx: area.x + area.width * 0.75 - board.mid_x(),
-                dy: area.height,
+                // A little glass under the bottom row, clear of the home bar's swipe.
+                dy: area.max_y() - l.pitch * 0.35 - (board.mid_y() + scale * board.height / 2.0),
                 trackpad: Some(true),
                 ..*a
             }
         }
     }
+}
+
+/// `r` cut back along its length so it stops short of `keep_off`, from whichever end that's
+/// nearer; `r` as it is if they don't meet.
+fn clear_of(r: Rect, keep_off: Rect) -> Option<Rect> {
+    if !r.intersects(&keep_off) {
+        return Some(r);
+    }
+    let cut = if r.width >= r.height {
+        if keep_off.mid_x() < r.mid_x() {
+            Rect::new(keep_off.max_x(), r.y, r.max_x() - keep_off.max_x(), r.height)
+        } else {
+            Rect::new(r.x, r.y, keep_off.x - r.x, r.height)
+        }
+    } else if keep_off.mid_y() < r.mid_y() {
+        Rect::new(r.x, keep_off.max_y(), r.width, r.max_y() - keep_off.max_y())
+    } else {
+        Rect::new(r.x, r.y, r.width, keep_off.y - r.y)
+    };
+    (cut.width > 0.0 && cut.height > 0.0).then_some(cut)
 }
 
 /// Key widths between the halves as laid out now; `None` for a board in one block.
@@ -493,6 +522,35 @@ mod tests {
         let split = arrange(&d, darea, true, &a);
         let s: Vec<_> = split.keys.iter().filter(|k| k.key == KeyId::Space).collect();
         assert_ne!(s[0].rect, s[1].rect);
+    }
+
+    #[test]
+    fn keys_can_be_made_taller_and_the_arc_can_fill_the_screen() {
+        let (l, area) = slab();
+        let tall = arrange(&l, area, false, &Arrangement { height: Some(3.0), ..Arrangement::default() });
+        assert!(tall.board.height > l.board.height * 1.1, "taller");
+        assert!((tall.board.width - l.board.width).abs() < 1e-6, "no wider");
+        assert!(tall.board.y >= area.y - 1e-9 && tall.board.max_y() <= area.max_y() + 1e-9, "on the glass");
+        // The arc stretched both ways reaches across its half and up to the top.
+        let arc = Arrangement { fan: Some(true), width: Some(3.0), height: Some(3.0), ..Arrangement::default() };
+        let big = arrange(&l, area, false, &arc);
+        let plain = arrange(&l, area, false, &Arrangement { fan: Some(true), ..Arrangement::default() });
+        let area_of = |l: &Layout| l.keys.iter().map(|k| k.rect.width * k.rect.height).sum::<f64>();
+        assert!(area_of(&big) > area_of(&plain) * 1.1, "bigger keys over more of the glass");
+        assert!(side(&big, Side::Left).max_x() > side(&plain, Side::Left).max_x(), "reaches further across");
+        assert!(big.board.y <= area.y + area.height * 0.05);
+    }
+
+    #[test]
+    fn strips_stop_short_of_the_menu_button() {
+        let strip = Rect::new(0.0, 0.0, 800.0, 40.0);
+        let left = clear_of(strip, Rect::new(-10.0, -10.0, 60.0, 60.0)).unwrap();
+        assert_eq!((left.x, left.max_x()), (50.0, 800.0));
+        let right = clear_of(strip, Rect::new(760.0, 0.0, 60.0, 60.0)).unwrap();
+        assert_eq!((right.x, right.max_x()), (0.0, 760.0));
+        let column = Rect::new(0.0, 0.0, 40.0, 400.0);
+        assert_eq!(clear_of(column, Rect::new(0.0, -10.0, 50.0, 60.0)).unwrap().y, 50.0);
+        assert_eq!(clear_of(strip, Rect::new(0.0, 100.0, 10.0, 10.0)), Some(strip), "apart: untouched");
     }
 
     #[test]

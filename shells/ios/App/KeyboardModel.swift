@@ -43,9 +43,6 @@ final class KeyboardModel {
     private init() {
         keyboard = Keyboard(posture: .slab)
         look = keyboard.look()
-        for p in Arrangements.postures {
-            keyboard.setArrangement(posture: p, arrangement: Arrangements.load(p))
-        }
         picture = keyboard.picture()
     }
 
@@ -65,6 +62,9 @@ final class KeyboardModel {
 
     /// The screen or posture changed: lay out again.
     func update(screen: ScreenInfo, posture: Posture) {
+        wide = screen.width > screen.height
+        // Each posture and orientation keeps its own arrangement.
+        keyboard.setArrangement(posture: posture, arrangement: Arrangements.load(posture, wide: wide))
         keyboard.setPosture(posture: posture)
         keyboard.setScreen(screen: screen)
         picture = keyboard.picture()
@@ -72,14 +72,17 @@ final class KeyboardModel {
 
     // MARK: Arranging (Arrange.swift)
 
+    /// Sideways (true) or upright: arrangements are kept apart for each.
+    @ObservationIgnored private var wide = true
+
     /// How the board for the current posture is arranged.
-    var arrangement: Arrangement { Arrangements.load(keyboard.posture()) ?? .asDesigned }
+    var arrangement: Arrangement { Arrangements.load(keyboard.posture(), wide: wide) ?? .asDesigned }
 
     /// Arrange the current posture's board this way, and keep it.
     func arrange(_ a: Arrangement) {
         let p = keyboard.posture()
         keyboard.setArrangement(posture: p, arrangement: a)
-        Arrangements.save(a, for: p)
+        Arrangements.save(a, for: p, wide: wide)
         picture = keyboard.picture()
     }
 
@@ -94,7 +97,7 @@ final class KeyboardModel {
     func resetArrangement() {
         let p = keyboard.posture()
         keyboard.setArrangement(posture: p, arrangement: nil)
-        Arrangements.save(nil, for: p)
+        Arrangements.save(nil, for: p, wide: wide)
         picture = keyboard.picture()
     }
 
@@ -141,7 +144,7 @@ final class KeyboardModel {
         // The G+H or 1+0 handles moved the board: keep it.
         if r.arranged {
             let p = keyboard.posture()
-            Arrangements.save(keyboard.arrangement(posture: p), for: p)
+            Arrangements.save(keyboard.arrangement(posture: p), for: p, wide: wide)
         }
     }
 }
