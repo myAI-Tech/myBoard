@@ -195,8 +195,9 @@ struct KeyboardScreen: View {
     }
 
     /// Everything else: pause, arrange, the back trackpad, computers.
-    private func menu(@ViewBuilder label: () -> some View) -> some View {
+    private func menu<L: View>(@ViewBuilder label: () -> L) -> some View {
         let paused = model.connection.paused
+        let face = label()
         return Menu {
             Button { model.arranging = true } label: { Label("Arrange", systemImage: "slider.horizontal.3") }
             Button { model.connection.paused.toggle() } label: {
@@ -206,7 +207,9 @@ struct KeyboardScreen: View {
                 Label(model.rearTrackpad ? "Back trackpad (on)" : "Back trackpad", systemImage: "hand.point.up.left")
             }
             Button { showPairing = true } label: { Label("Computers", systemImage: "desktopcomputer") }
-        } label: label
+        } label: {
+            face
+        }
         .menuOrder(.fixed)
     }
 

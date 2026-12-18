@@ -287,6 +287,7 @@ struct ArrangeBar: View {
                     set: { m in model.arrange(with: { $0.mode = m }) })) {
                     ForEach(BoardMode.all, id: \.self) { Text($0.title).tag(Optional($0)) }
                 }
+                .pickerStyle(.inline) // a checkmark on the mode in use
                 Divider()
                 // A board in one block has no halves to split.
                 if let gap = pic.gap {
