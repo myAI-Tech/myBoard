@@ -21,6 +21,7 @@ use myboard_core::keys::{KeyId, Modifiers};
 use myboard_core::layout::{self, Layout, Zone};
 use myboard_core::rearpad::{self, RearConfig, RearEvent, RearOutput, RearState, Thumbs};
 use myboard_core::theme::{Color, Theme};
+use myboard_core::tiles::{Spot, Tile, Tiles};
 use std::collections::{BTreeSet, HashMap};
 use std::sync::{Arc, Mutex};
 
@@ -111,6 +112,88 @@ pub struct Arrangement {
     pub stick_x: Option<f64>,
     #[uniffi(default = None)]
     pub stick_y: Option<f64>,
+    /// What each spot of free glass holds (`tiles.rs`); `None` is a trackpad (or nothing, with
+    /// trackpad areas off).
+    #[uniffi(default = None)]
+    pub tile_above: Option<TileKind>,
+    #[uniffi(default = None)]
+    pub tile_below: Option<TileKind>,
+    #[uniffi(default = None)]
+    pub tile_left: Option<TileKind>,
+    #[uniffi(default = None)]
+    pub tile_right: Option<TileKind>,
+    #[uniffi(default = None)]
+    pub tile_between: Option<TileKind>,
+}
+
+/// A spot of free glass round the keys.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, uniffi::Enum)]
+pub enum SpotKind {
+    Above,
+    Below,
+    Left,
+    Right,
+    Between,
+}
+
+/// What a spot holds.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, uniffi::Enum)]
+pub enum TileKind {
+    Empty,
+    Trackpad,
+    TouchBar,
+    Gestures,
+}
+
+impl From<Tile> for TileKind {
+    fn from(t: Tile) -> TileKind {
+        match t {
+            Tile::Empty => TileKind::Empty,
+            Tile::Trackpad => TileKind::Trackpad,
+            Tile::TouchBar => TileKind::TouchBar,
+            Tile::Gestures => TileKind::Gestures,
+        }
+    }
+}
+
+impl From<TileKind> for Tile {
+    fn from(t: TileKind) -> Tile {
+        match t {
+            TileKind::Empty => Tile::Empty,
+            TileKind::Trackpad => Tile::Trackpad,
+            TileKind::TouchBar => Tile::TouchBar,
+            TileKind::Gestures => Tile::Gestures,
+        }
+    }
+}
+
+impl From<Spot> for SpotKind {
+    fn from(s: Spot) -> SpotKind {
+        match s {
+            Spot::Above => SpotKind::Above,
+            Spot::Below => SpotKind::Below,
+            Spot::Left => SpotKind::Left,
+            Spot::Right => SpotKind::Right,
+            Spot::Between => SpotKind::Between,
+        }
+    }
+}
+
+/// One tile in the free glass, to draw (and, while arranging, to pick another for).
+#[derive(Debug, Clone, PartialEq, uniffi::Record)]
+pub struct TileView {
+    pub spot: SpotKind,
+    pub tile: TileKind,
+    pub frame: Frame,
+    pub buttons: Vec<TileButton>,
+}
+
+/// A button on a tile: a word, or an SF Symbol to draw instead.
+#[derive(Debug, Clone, PartialEq, uniffi::Record)]
+pub struct TileButton {
+    pub frame: Frame,
+    pub label: String,
+    pub symbol: Option<String>,
 }
 
 /// The widest the handles pull the halves apart, in key widths.
@@ -130,6 +213,11 @@ impl Arrangement {
         stick: None,
         stick_x: None,
         stick_y: None,
+        tile_above: None,
+        tile_below: None,
+        tile_left: None,
+        tile_right: None,
+        tile_between: None,
     };
 }
 
@@ -147,6 +235,11 @@ impl From<Arranged> for Arrangement {
             stick: a.stick,
             stick_x: a.stick_at.map(|p| p.x),
             stick_y: a.stick_at.map(|p| p.y),
+            tile_above: a.tiles.above.map(TileKind::from),
+            tile_below: a.tiles.below.map(TileKind::from),
+            tile_left: a.tiles.left.map(TileKind::from),
+            tile_right: a.tiles.right.map(TileKind::from),
+            tile_between: a.tiles.between.map(TileKind::from),
         }
     }
 }
@@ -164,6 +257,13 @@ impl From<Arrangement> for Arranged {
             join_space: a.join_space,
             stick: a.stick,
             stick_at: a.stick_x.zip(a.stick_y).map(|(x, y)| Point::new(x, y)),
+            tiles: Tiles {
+                above: a.tile_above.map(Tile::from),
+                below: a.tile_below.map(Tile::from),
+                left: a.tile_left.map(Tile::from),
+                right: a.tile_right.map(Tile::from),
+                between: a.tile_between.map(Tile::from),
+            },
         }
     }
 }
@@ -245,6 +345,8 @@ pub struct Picture {
     pub stick: Option<Frame>,
     /// The glass the keys may be arranged on (the screen below the top bar).
     pub area: Frame,
+    /// What fills the free glass round the keys: trackpads, the Touch Bar, gesture buttons.
+    pub tiles: Vec<TileView>,
 }
 
 /// The back trackpad right now: fingers counting (not resting or gripping), and whether a
@@ -344,11 +446,10 @@ impl State {
             };
             let cutouts: Vec<Rect> = s.cutouts.iter().copied().map(Rect::from).collect();
             let laid = layout::layout(self.board(), &screen, &cutouts);
-            match self.arranged.get(&self.posture) {
-                // Arranged within the screen below the top bar.
-                Some(a) => arrange::arrange(&laid, self.area(), !self.board().trackpad.place.is_empty(), &(*a).into()),
-                None => laid,
-            }
+            // Arranged within the screen below the top bar (as the board has it, if never
+            // arranged): that also fills the free glass with tiles.
+            let a = self.arranged.get(&self.posture).copied().unwrap_or(Arrangement::DESIGNED);
+            arrange::arrange(&laid, self.area(), !self.board().trackpad.place.is_empty(), &a.into())
         });
     }
 
@@ -421,6 +522,7 @@ impl State {
                 trackpad_mode: false,
                 stick: None,
                 area: empty,
+                tiles: vec![],
             };
         };
         let board = self.board();
@@ -454,6 +556,24 @@ impl State {
             bar: self.bar_frame(board),
             trackpad: l.trackpad.iter().copied().map(Frame::from).collect(),
             area: self.area().into(),
+            tiles: l
+                .tiles
+                .iter()
+                .map(|t| TileView {
+                    spot: t.spot.into(),
+                    tile: t.tile.into(),
+                    frame: t.rect.into(),
+                    buttons: t
+                        .buttons
+                        .iter()
+                        .map(|b| TileButton {
+                            frame: b.rect.into(),
+                            label: b.label.to_string(),
+                            symbol: b.symbol.map(str::to_string),
+                        })
+                        .collect(),
+                })
+                .collect(),
             stick: l.stick.map(|s| {
                 let r = s.ring;
                 Frame { x: s.centre.x - r, y: s.centre.y - r, width: 2.0 * r, height: 2.0 * r }
@@ -781,23 +901,18 @@ mod tests {
         let k = phone();
         let before = k.picture();
         assert!(before.gap.unwrap() < 1e-6, "the sideways board is one seamless block");
-        let split = Arrangement {
-            scale: 0.8,
-            dx: 0.0,
-            dy: 0.0,
-            gap: Some(1.0),
-            trackpad: Some(true),
-            width: None,
-            fan: None,
-            join_space: None,
-            stick: None,
-            stick_x: None,
-            stick_y: None,
-        };
+        let split =
+            Arrangement { scale: 0.8, dx: 0.0, dy: 0.0, gap: Some(1.0), trackpad: Some(true), ..Arrangement::DESIGNED };
         k.set_arrangement(Posture::Slab, Some(split));
         let after = k.picture();
         assert!((after.gap.unwrap() - 1.0).abs() < 1e-6 && after.pitch < before.pitch);
         assert!(!after.trackpad.is_empty(), "free glass round a smaller board is trackpad");
+        // The strip above the smaller board as a Touch Bar: buttons drawn, and no trackpad there.
+        k.set_arrangement(Posture::Slab, Some(Arrangement { tile_above: Some(TileKind::TouchBar), ..split }));
+        let bar = k.picture();
+        let above = bar.tiles.iter().find(|t| t.spot == SpotKind::Above).expect("room above");
+        assert!(above.tile == TileKind::TouchBar && above.buttons.first().is_some_and(|b| b.label == "esc"));
+        assert!(bar.trackpad.len() < after.trackpad.len());
         assert!(after.caps.iter().all(|c| c.frame.y >= after.bar.height), "still below the bar");
         k.set_arrangement(Posture::Slab, None);
         assert_eq!(k.picture(), before);

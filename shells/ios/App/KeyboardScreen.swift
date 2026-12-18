@@ -37,6 +37,7 @@ struct KeyboardScreen: View {
                 if model.arranging {
                     ArrangeOutline(model: model)
                     ArrangeSurface(model: model)
+                    ArrangeSpots(model: model)
                 } else {
                     // Outlined while G+H or 1+0 are held as handles (handles.rs).
                     if model.picture.handles { ArrangeOutline(model: model) }
@@ -95,6 +96,22 @@ struct KeyboardScreen: View {
                 shape.fill(Color.white.opacity(pic.trackpadMode ? 0.06 : 0.02))
                     .overlay(shape.strokeBorder(Color.white.opacity(pic.trackpadMode ? 0.16 : 0.07), lineWidth: 1))
                     .place(area.rect.insetBy(dx: 6, dy: 6))
+            }
+            // Tiles' buttons (Touch Bar keys, gesture keys): small caps etched into the glass.
+            ForEach(Array(pic.tiles.flatMap(\.buttons).enumerated()), id: \.offset) { _, b in
+                let shape = RoundedRectangle(cornerRadius: pitch * look.corner)
+                shape.fill(Color.white.opacity(0.05))
+                    .overlay(shape.strokeBorder(Color.white.opacity(0.1), lineWidth: 0.5))
+                    .overlay {
+                        Group {
+                            if let symbol = b.symbol { Image(systemName: symbol) } else { Text(b.label) }
+                        }
+                        .font(.system(size: pitch * look.labelSize))
+                        .foregroundStyle(Color(look.legend).opacity(0.85))
+                        .minimumScaleFactor(0.5)
+                        .lineLimit(1)
+                    }
+                    .place(b.frame.rect)
             }
             // Each key in its well.
             ForEach(Array(pic.caps.enumerated()), id: \.offset) { _, cap in

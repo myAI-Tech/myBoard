@@ -13,6 +13,7 @@
 //! | [`reach`]    | which characters a board can type                                    |
 //! | [`layout`]   | (board, screen, reserved areas) -> a rectangle per key               |
 //! | [`arrange`]  | your own arrangement: move, resize, split or join, trackpad areas    |
+//! | [`tiles`]    | the free glass round the keys: trackpad, Touch Bar, gesture buttons |
 //! | [`handles`]  | hold G+H or 1+0 and drag: split or resize the board from the keys    |
 //! | [`face`]     | what each key's cap shows right now (layer, Shift)                   |
 //! | [`input`]    | the touch reducer: (state, touch) -> (new state, messages to send)   |
@@ -49,6 +50,7 @@ pub mod reach;
 pub mod rearpad;
 pub mod session;
 pub mod theme;
+pub mod tiles;
 
 /// The style files that ship with myBoard, built into the library so apps and tests can load
 /// them without touching the file system.

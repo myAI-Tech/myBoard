@@ -52,6 +52,7 @@ built for iOS and its Swift API), `shells/ios/myBoard.xcodeproj` (from `project.
 | `theme` | reads and checks the theme file |
 | `layout` | (board, screen, camera and hinge) -> a rectangle for every key, and the pointing stick ringed round the closed Duo's camera |
 | `arrange` | the person's own arrangement on top: moved, resized, split or joined, the thumb-arc shape (each half bent round its thumb), trackpad areas in the free glass |
+| `tiles` | the free glass round the keys, in spots (above, below, sides, between): each holds a trackpad, a Touch Bar (esc, F1 to F12), gesture keys (Mission Control, App Exposé, desktops, Spotlight, switch app) or nothing |
 | `handles` | hold G+H (split) or 1+0 (size) and drag: arranging straight from the keys |
 | `face` | what each key's cap shows right now (layer, Shift) |
 | `reach` | which characters a board can type (every board must type all of ASCII) |
