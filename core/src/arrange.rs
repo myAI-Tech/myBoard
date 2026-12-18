@@ -22,7 +22,7 @@ use crate::dsl::Side;
 use crate::geometry::{Point, Rect};
 use crate::keys::KeyId;
 use crate::layout::{Layout, MIN_TRACKPAD, PlacedKey, Stick};
-use crate::tiles::{self, Tile, Tiles};
+use crate::tiles::{self, Spot, Tile, Tiles};
 
 /// Glass left beside the keys when they're made as wide as they go, points.
 const WIDEN_MARGIN: f64 = 8.0;
@@ -105,8 +105,9 @@ pub fn arrange(l: &Layout, area: Rect, board_has_trackpad: bool, a: &Arrangement
     // Steps 1 to 3 place the keys on `area`; done again on the glass beside the menu ring
     // (the closed Duo's camera) if they'd land on it, as Full screen and the arc can.
     let place_keys = |area: Rect| -> Vec<PlacedKey> {
-        // 1. Split or join (not across a hinge: the halves stay on their panels).
-        let panel_hinge = l.hinge.is_some_and(|h| h.height > h.width);
+        // 1. Split or join (not across a hinge: the halves stay on their panels; except in
+        //    one hand, where the whole board sits on the right-hand panel).
+        let panel_hinge = l.hinge.is_some_and(|h| h.height > h.width) && a.mode != Some(Mode::OneHand);
         let keys = match a.gap {
             Some(gap) if !panel_hinge => regap(&l.keys, gap.max(0.0) * l.pitch),
             _ => l.keys.clone(),
@@ -171,7 +172,15 @@ pub fn arrange(l: &Layout, area: Rect, board_has_trackpad: bool, a: &Arrangement
     //    that runs into the menu button (the closed Duo's camera ring) stops short of it.
     let board = bounds(&keys).unwrap_or_default();
     let default = if a.trackpad.unwrap_or(board_has_trackpad) { Tile::Trackpad } else { Tile::Empty };
-    let spots = tiles::spots(&keys, area, pitch * TRACKPAD_MARGIN, MIN_TRACKPAD);
+    // (Glass between the halves narrower than a key is no use for anything: left out.)
+    let spots: Vec<_> = tiles::spots(&keys, area, pitch * TRACKPAD_MARGIN, MIN_TRACKPAD)
+        .into_iter()
+        // Nothing over the hinge: a spot across it keeps its bigger side.
+        .map(|(spot, r)| {
+            (spot, l.hinge.filter(|h| h.height > h.width && h.intersects(&r)).map_or(r, |h| off_hinge(r, h)))
+        })
+        .filter(|(spot, r)| *spot != Spot::Between || r.width >= pitch)
+        .collect();
     let tiles = tiles::place(&spots, &a.tiles, default, pitch, keep_off);
     let trackpad: Vec<Rect> = tiles.iter().filter(|t| t.tile == Tile::Trackpad).map(|t| t.rect).collect();
 
@@ -332,6 +341,26 @@ fn with_mode(l: &Layout, area: Rect, a: &Arrangement) -> Arrangement {
             trackpad: Some(false),
             ..*a
         },
+        // On an open Duo: the whole board, joined, on the right-hand panel (never across the
+        // hinge), as big as that panel allows.
+        Mode::OneHand if l.hinge.is_some_and(|h| h.height > h.width) => {
+            let panel = l.hinge.map_or(area, |h| Rect::new(h.max_x(), area.y, area.max_x() - h.max_x(), area.height));
+            let side = |s| bounds_of(l.keys.iter().filter(|k| k.side == s)).map_or(0.0, |b| b.width);
+            let joined = side(Side::Left) + side(Side::Right);
+            let fit = if joined > 0.0 { ((panel.width - 2.0 * WIDEN_MARGIN) / joined).min(1.0) } else { 1.0 };
+            // Smaller than MIN_SCALE only by narrowing (keys keep a usable height).
+            let scale = fit.max(MIN_SCALE);
+            Arrangement {
+                gap: Some(0.0),
+                scale,
+                width: Some(fit / scale),
+                fan: None,
+                dx: panel.mid_x() - board.mid_x(),
+                dy: area.max_y() - l.pitch * 0.35 - (board.mid_y() + scale * board.height / 2.0),
+                trackpad: Some(true),
+                ..*a
+            }
+        }
         Mode::OneHand => {
             // About half the screen, but keys never below ONE_HAND_SMALLEST of full size: on a
             // narrow screen the board takes more than half rather than shrinking to slivers.
@@ -351,6 +380,13 @@ fn with_mode(l: &Layout, area: Rect, a: &Arrangement) -> Arrangement {
             }
         }
     }
+}
+
+/// The bigger part of `r` on either side of an upright hinge.
+fn off_hinge(r: Rect, h: Rect) -> Rect {
+    let left = Rect::new(r.x, r.y, (h.x - r.x).max(0.0), r.height);
+    let right = Rect::new(h.max_x(), r.y, (r.max_x() - h.max_x()).max(0.0), r.height);
+    if left.width >= right.width { left } else { right }
 }
 
 /// The biggest part of `area` left beside `r`: below it, above it, or to either side.
@@ -577,6 +613,19 @@ mod tests {
         let full = mode(Mode::Full);
         assert!(full.board.width > l.board.width && full.board.width >= area.width - 2.0 * WIDEN_MARGIN - 1.0);
         assert!(full.trackpad.is_empty());
+    }
+
+    #[test]
+    fn one_hand_on_the_open_duo_sits_whole_on_the_right_panel_with_no_sliver_between() {
+        let (l, area) = duo_open();
+        let hinge = l.hinge.unwrap();
+        let one = arrange(&l, area, true, &Arrangement { mode: Some(Mode::OneHand), ..Arrangement::default() });
+        assert!(one.keys.iter().all(|k| k.rect.x >= hinge.max_x()), "every key on the right panel");
+        assert!(one.tiles.iter().all(|t| t.spot != Spot::Between), "no useless gap to fill");
+        assert!(
+            one.trackpad.iter().any(|t| t.max_x() <= hinge.x + 1.0 && t.width > 300.0),
+            "the left panel is trackpad"
+        );
     }
 
     #[test]
