@@ -67,6 +67,12 @@ pub struct Arrangement {
     /// so it lands in the same place when the screen turns; `None` round the camera, or in
     /// the middle of the free glass.
     pub stick_at: Option<Point>,
+    /// Which thumb One hand fans round, upright: `None` is the camera's side (the hand that
+    /// holds the phone there), or the right if there's no camera to go by.
+    pub hand: Option<Side>,
+    /// Where the island was dragged to (its middle), as shares (0 to 1) of the usable area;
+    /// `None` keeps it round the camera.
+    pub island_at: Option<Point>,
 }
 
 impl Default for Arrangement {
@@ -85,6 +91,8 @@ impl Default for Arrangement {
             height: None,
             stick: None,
             stick_at: None,
+            hand: None,
+            island_at: None,
         }
     }
 }
@@ -101,6 +109,12 @@ pub fn arrange(l: &Layout, area: Rect, board_has_trackpad: bool, a: &Arrangement
     let a = &with_mode(l, area, a);
     let scale = a.scale.clamp(MIN_SCALE, 1.0);
     let pitch = l.pitch * scale;
+    // One hand, held upright with no hinge: the one-handed arc, round the holding thumb.
+    let arc_hand = (a.mode == Some(Mode::OneHand) && upright(l, area)).then(|| holding_hand(l, a, area));
+
+    // The island: round the camera, or where it was dragged. Keys keep off it round the
+    // camera; dragged, it floats over whatever is there.
+    let island = l.menu.map(|ring| island(ring, area, a.island_at));
 
     // Steps 1 to 3 place the keys on `area`; done again on the glass beside the menu ring
     // (the closed Duo's camera) if they'd land on it, as Full screen and the arc can.
@@ -148,6 +162,7 @@ pub fn arrange(l: &Layout, area: Rect, board_has_trackpad: bool, a: &Arrangement
         //    which places the keys itself.)
         let moved = shift(&keys, a.dx, a.dy);
         match bounds(&moved) {
+            _ if arc_hand.is_some() => joined_space(one_thumb_arc(&keys, area, arc_hand.unwrap_or(Side::Right))),
             _ if a.fan == Some(true) => {
                 let fanned = fan(&keys, area, l.hinge.filter(|_| panel_hinge), scale * width, scale * height);
                 match (a.join_space == Some(true), l.hinge.filter(|_| panel_hinge)) {
@@ -165,7 +180,8 @@ pub fn arrange(l: &Layout, area: Rect, board_has_trackpad: bool, a: &Arrangement
             None => moved,
         }
     };
-    let keep_off = l.menu.map(|m| m.inset(-pitch * 0.2, -pitch * 0.2));
+    let docked = island.filter(|_| a.island_at.is_none());
+    let keep_off = docked.or(l.menu).map(|m| m.inset(-pitch * 0.2, -pitch * 0.2));
     let mut keys = place_keys(area);
     if let Some(k) = keep_off
         && keys.iter().any(|key| key.rect.intersects(&k))
@@ -212,6 +228,7 @@ pub fn arrange(l: &Layout, area: Rect, board_has_trackpad: bool, a: &Arrangement
     Layout {
         stick,
         tiles,
+        island,
         clear: !keys.iter().any(|k| l.avoided.iter().any(|r| k.rect.intersects(r))),
         pitch,
         row_height: l.row_height * scale,
@@ -220,6 +237,67 @@ pub fn arrange(l: &Layout, area: Rect, board_has_trackpad: bool, a: &Arrangement
         keys,
         ..l.clone()
     }
+}
+
+/// The island's length, in its own heights: the camera's ring plus room for the connection.
+const ISLAND_LONG: f64 = 2.6;
+
+/// The island round the camera's `ring`: as tall as the ring, reaching from it towards the
+/// middle of the glass (like the Dynamic Island round the iPhone's camera). Dragged, it is
+/// centred at `at` (shares of `area`), still wholly on the glass.
+fn island(ring: Rect, area: Rect, at: Option<Point>) -> Rect {
+    let (w, h) = ((ring.height * ISLAND_LONG).min(area.width), ring.height.min(area.height));
+    // (max then min, not clamp: clamp stops the app on a NaN.)
+    let on_glass =
+        |x: f64, y: f64| Rect::new(x.min(area.max_x() - w).max(area.x), y.min(area.max_y() - h).max(area.y), w, h);
+    match at {
+        Some(f) => on_glass(area.x + f.x * area.width - w / 2.0, area.y + f.y * area.height - h / 2.0),
+        // Round the camera it keeps the ring's height, even where the ring runs off the glass.
+        None if ring.mid_x() > area.mid_x() => Rect::new(on_glass(ring.max_x() - w, ring.y).x, ring.y, w, h),
+        None => Rect::new(on_glass(ring.x, ring.y).x, ring.y, w, h),
+    }
+}
+
+/// Held upright with no hinge across the glass: where One hand is the one-handed arc.
+fn upright(l: &Layout, area: Rect) -> bool {
+    area.height > area.width && l.hinge.is_none()
+}
+
+/// The thumb One hand fans round: the person's choice, else the camera's side (the hand that
+/// holds the phone there), else the right.
+fn holding_hand(l: &Layout, a: &Arrangement, area: Rect) -> Side {
+    let camera_side = |ring: Rect| if ring.mid_x() < area.mid_x() { Side::Left } else { Side::Right };
+    a.hand.or(l.menu.or(l.stick.map(|s| s.clear)).map(camera_side)).unwrap_or(Side::Right)
+}
+
+/// How far across the glass the one-handed arc reaches, and how much taller than the flat
+/// board's own shape it rises (its far keys bend inwards, so it needs the extra height to keep
+/// them about square).
+const ONE_HAND_ACROSS: f64 = 0.97;
+const ONE_HAND_RISE: f64 = 1.3;
+
+/// One hand, upright: the whole board joined into one block and bent round the holding
+/// thumb's bottom corner, as one half of the thumb arc is (see [`fan`]), but across the whole
+/// width. The bottom row runs flat along the bottom from the thumb; each row above bows round
+/// it, so the keys the thumb reaches least (the far top corner) are pulled in along the arc.
+fn one_thumb_arc(keys: &[PlacedKey], area: Rect, hand: Side) -> Vec<PlacedKey> {
+    let Some(all) = bounds(keys) else { return keys.to_vec() };
+    if all.width <= 0.0 || area.height <= 0.0 {
+        return keys.to_vec();
+    }
+    // Every key as the thumb's own half, with a "hinge" of no width at the far edge, so the
+    // half's panel is the whole width.
+    let as_one: Vec<PlacedKey> = keys.iter().map(|k| PlacedKey { side: hand, ..*k }).collect();
+    let far_edge = if hand == Side::Right { area.x } else { area.max_x() };
+    let wall = Rect::new(far_edge, area.y, 0.0, area.height);
+    let across = ONE_HAND_ACROSS / FAN_ACROSS;
+    let rise = area.width * ONE_HAND_ACROSS * all.height / all.width * ONE_HAND_RISE;
+    let up = rise / (area.height * FAN_UP);
+    fan(&as_one, area, Some(wall), across, up)
+        .into_iter()
+        .zip(keys)
+        .map(|(f, k)| PlacedKey { side: k.side, ..f })
+        .collect()
 }
 
 /// How much of its panel a fanned half reaches, across and up, before it is made smaller:
@@ -385,6 +463,19 @@ fn with_mode(l: &Layout, area: Rect, a: &Arrangement) -> Arrangement {
                 ..*a
             }
         }
+        // Upright with no hinge: the one-handed arc (`one_thumb_arc`), joined, full size, with
+        // the glass above it as trackpad.
+        Mode::OneHand if upright(l, area) => Arrangement {
+            gap: Some(0.0),
+            scale: 1.0,
+            width: None,
+            height: None,
+            fan: None,
+            dx: 0.0,
+            dy: 0.0,
+            trackpad: Some(true),
+            ..*a
+        },
         Mode::OneHand => {
             // About half the screen, but keys never below ONE_HAND_SMALLEST of full size: on a
             // narrow screen the board takes more than half rather than shrinking to slivers.
@@ -717,6 +808,66 @@ mod tests {
         let row = bar.tiles.iter().find(|t| t.tile == Tile::TouchBar).expect("a function row");
         assert_eq!(row.buttons.len(), 13, "esc and F1 to F12");
         assert!(row.buttons.iter().all(|b| !b.rect.intersects(&menu)));
+    }
+
+    /// The closed Duo held upright, the camera at the top right.
+    fn closed_upright() -> (Layout, Rect) {
+        let lib = Library::builtin();
+        let screen = Screen { size: Size::new(540.0, 720.0), points_per_mm: 6.0, hinge: None };
+        let camera = Rect::new(440.0, 8.0, 40.0, 40.0);
+        (layout::layout(lib.board("duo-closed").unwrap(), &screen, &[camera]), Rect::new(0.0, 0.0, 540.0, 720.0))
+    }
+
+    #[test]
+    fn one_hand_upright_is_the_whole_board_fanned_round_the_holding_thumb() {
+        let (l, area) = closed_upright();
+        let one = arrange(&l, area, true, &Arrangement { mode: Some(Mode::OneHand), ..Arrangement::default() });
+        let at = |k: KeyId| one.keys.iter().find(|p| p.key == k).expect("every key is still there").rect;
+        // Every key on the glass, full width, along the bottom, well clear of the island.
+        assert_eq!(one.keys.len(), l.keys.len());
+        assert!(one.keys.iter().all(|k| area.contains(Point::new(k.rect.mid_x(), k.rect.mid_y()))));
+        assert!(one.board.width > area.width * 0.9, "full width: {}", one.board.width);
+        assert!(one.board.y > area.height * 0.4, "the bottom part: {}", one.board.y);
+        let island = one.island.expect("an island round the camera");
+        assert!(one.keys.iter().all(|k| !k.rect.intersects(&island)));
+        // The camera is on the right, so it's the right thumb: P is nearer the corner than Q,
+        // and the far top-left keys turn round the arc.
+        assert!(at(KeyId::P).mid_x() > at(KeyId::Q).mid_x());
+        assert!(one.keys.iter().any(|k| k.angle.abs() > 0.15), "rows bow round the thumb");
+        // Keys stay a usable size: none narrower than two-thirds of its flat self.
+        for (bent, flat) in one.keys.iter().zip(&l.keys).filter(|(k, _)| k.key != KeyId::Space) {
+            assert!(bent.rect.width > flat.rect.width * 0.66, "{:?}", bent.key);
+        }
+        // The far top corner is the one that bends: Esc for the right thumb, Backspace for
+        // the left. (Key order never changes, so typing stays by feel.)
+        let turn = |a: &Layout, k: KeyId| a.keys.iter().find(|p| p.key == k).unwrap().angle.abs();
+        assert!(turn(&one, KeyId::Esc) > turn(&one, KeyId::Backspace) + 0.1);
+        let left = Arrangement { mode: Some(Mode::OneHand), hand: Some(Side::Left), ..Arrangement::default() };
+        let left = arrange(&l, area, true, &left);
+        assert!(turn(&left, KeyId::Backspace) > turn(&left, KeyId::Esc) + 0.1);
+        // Sideways it's still the smaller board by the right thumb (no room for an arc).
+        let wide = Rect::new(0.0, 0.0, 720.0, 540.0);
+        let side = arrange(&l, wide, true, &Arrangement { mode: Some(Mode::OneHand), ..Arrangement::default() });
+        assert!(side.keys.iter().all(|k| k.angle == 0.0));
+    }
+
+    #[test]
+    fn the_island_wraps_the_camera_and_can_be_dragged_anywhere() {
+        let (l, area) = closed_upright();
+        let ring = l.menu.expect("a ring round the camera");
+        let home = arrange(&l, area, true, &Arrangement::default()).island.expect("an island");
+        // Round the camera, as tall as its ring, reaching towards the middle.
+        assert!(home.contains_rect(&ring.inset(0.5, 0.5)));
+        assert!(home.width > ring.width * 2.0 && home.mid_x() < ring.mid_x());
+        // Dragged to the middle: centred there, on the glass; dragged off the edge: kept on.
+        let mid = Arrangement { island_at: Some(Point::new(0.5, 0.5)), ..Arrangement::default() };
+        let moved = arrange(&l, area, true, &mid).island.unwrap();
+        assert!((moved.mid_x() - 270.0).abs() < 1e-6 && (moved.mid_y() - 360.0).abs() < 1e-6);
+        let off = Arrangement { island_at: Some(Point::new(1.5, -1.0)), ..Arrangement::default() };
+        assert!(area.contains_rect(&arrange(&l, area, true, &off).island.unwrap()));
+        // No camera ring, no island.
+        let (open, open_area) = duo_open();
+        assert!(arrange(&open, open_area, true, &Arrangement::default()).island.is_none());
     }
 
     fn duo_open() -> (Layout, Rect) {
