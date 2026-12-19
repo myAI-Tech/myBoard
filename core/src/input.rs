@@ -377,7 +377,8 @@ impl InputState {
     fn layered(&self, k: KeyId, layers: &Layers) -> (KeyId, bool) {
         let through = |name: LayerName| layers.get(&name).and_then(|m| m.get(&k)).and_then(|t| t.key_and_shift());
         let num = if self.num { through(LayerName::Num) } else { None };
-        num.or_else(|| if self.sym { through(LayerName::Sym) } else { None }).unwrap_or((k, false))
+        let shifted = || if self.modifiers().contains(Modifiers::SHIFT) { through(LayerName::Shift) } else { None };
+        num.or_else(|| if self.sym { through(LayerName::Sym) } else { None }).or_else(shifted).unwrap_or((k, false))
     }
 
     /// Notes a pointer sample's time (for the finger's speed).
@@ -702,7 +703,12 @@ mod tests {
             (KeyId::W, LayerTarget::Char('2')),
             (KeyId::Tab, LayerTarget::Key(KeyId::Esc)),
         ];
-        Layers::from([(LayerName::Sym, sym.into_iter().collect()), (LayerName::Num, num.into_iter().collect())])
+        let shift = [(KeyId::Period, LayerTarget::Char('?'))];
+        Layers::from([
+            (LayerName::Sym, sym.into_iter().collect()),
+            (LayerName::Num, num.into_iter().collect()),
+            (LayerName::Shift, shift.into_iter().collect()),
+        ])
     }
 
     /// Runs one event, replacing `s` with the new state, and returns only the sent messages.
@@ -882,6 +888,16 @@ mod tests {
         run(&mut y, touch(1, Began, 0.0, 0.0, 0.0, Zone::Key(KeyId::Sym)));
         assert_eq!(run(&mut y, touch(2, Began, 0.0, 0.0, 0.1, Zone::Key(KeyId::L))), [key(0x38, SHIFT, true)]);
         assert_eq!(run(&mut y, touch(2, Ended, 0.0, 0.0, 0.2, Zone::Key(KeyId::L))), [key(0x38, SHIFT, false)]);
+    }
+
+    #[test]
+    fn shift_period_is_a_question_mark_as_on_a_phone() {
+        let mut s = InputState::default();
+        run(&mut s, touch(1, Began, 0.0, 0.0, 0.0, Zone::Key(KeyId::Shift)));
+        // `?` is Shift + `/` (usage 0x38), not Shift + `.` (which would be `>`).
+        assert_eq!(run(&mut s, touch(2, Began, 0.0, 0.0, 0.1, Zone::Key(KeyId::Period))), [key(0x38, SHIFT, true)]);
+        let mut plain = InputState::default();
+        assert_eq!(run(&mut plain, touch(2, Began, 0.0, 0.0, 0.1, Zone::Key(KeyId::Period))), [key(0x37, NONE, true)]);
     }
 
     #[test]

@@ -203,6 +203,9 @@ pub enum LayerName {
     Sym,
     /// Digits through letter keys (boards with no number row).
     Num,
+    /// What a key types with Shift, where that differs from a Mac keyboard: as on a phone,
+    /// Shift + period is `?` and Shift + comma is `!` (not `>` and `<`).
+    Shift,
 }
 
 impl LayerName {
@@ -210,6 +213,7 @@ impl LayerName {
         match s {
             "sym" => Some(LayerName::Sym),
             "num" => Some(LayerName::Num),
+            "shift" => Some(LayerName::Shift),
             _ => None,
         }
     }
@@ -218,6 +222,7 @@ impl LayerName {
         match self {
             LayerName::Sym => KeyId::Sym,
             LayerName::Num => KeyId::Num,
+            LayerName::Shift => KeyId::Shift,
         }
     }
 }
