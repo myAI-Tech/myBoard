@@ -4,36 +4,31 @@
     pip install cairosvg && python3 shells/icon/make-icons.py      (from the repo root)
 
 Writes the PNGs into the iPhone and Mac apps' asset catalogs, and `preview.png` here with
-every colour pairing from the design sheet side by side. The drawing is plain SVG below:
-strokes with round ends and joins, so every corner (the cursor nose's too) is as soft as
-the letters.
+every colour pairing from the design sheet side by side. The drawing is the original's
+outline (mark.svg), with the cursor nose redrawn as a rounded pointer to match the strokes.
 
     light:  orange on the light grey
     dark:   orange on the dark keycap grey
     tinted: white on black; iOS tints it the person's chosen colour
     Mac:    the dark one, on Apple's Mac icon grid (a rounded square, inset)
+    alternates (iPhone, picked in the app's menu): the other four pairings
 """
 
 import pathlib
+import re
 
 import cairosvg
 
 DARK, NAVY, ORANGE, LIGHT, WHITE = "#23282E", "#303440", "#E9452A", "#EDEEF2", "#FFFFFF"
 
-# The drawing, in a 586-unit square from (222, 234): "my" in one hand-drawn line, the y's
-# tail running on round a key cap with a face (eyes, a pointer for a nose, a smile).
-LINES = """
-<path d="M336,420 C355,385 373,362 390,364 C406,366 410,392 408,418 L405,472"/>
-<path d="M408,445 C418,400 440,366 461,366 C479,366 485,392 483,418 L481,472"/>
-<path d="M483,445 C490,392 506,360 524,360 C542,360 552,384 550,410 L548,445
-         C547,470 558,483 573,483 C595,483 612,450 617,365"/>
-<path d="M617,365 L615,405 C613,445 626,457 645,457 C668,457 685,430 695,365"/>
-<path d="M695,365 L695,640 C695,665 675,686 650,686 L385,686 C358,686 338,665 338,640
-         L338,567 C338,542 358,522 385,522 L645,522"/>
-<g stroke-width="18"><path d="M487,560 L487,574"/><path d="M557,560 L557,574"/></g>
-<path stroke-width="11" d="M484,631 C505,650 540,650 561,631"/>
-<path fill="{ink}" stroke-width="9" d="M531,592 L528,611 L522,605 L512,601 Z"/>
-"""
+# The drawing: the outline traced from the original (mark.svg, 2900 units square), placed
+# in a 586-unit square from (222, 234); and the nose, a rounded pointer, drawn here.
+MARK = re.search(r' d="([^"]+)"', (pathlib.Path(__file__).parent / "mark.svg").read_text()).group(1)
+NOSE = "M531,592 L528,611 L522,605 L512,601 Z"
+LINES = (
+    f'<path fill="{{ink}}" fill-rule="evenodd" transform="translate(222,234) scale({586 / 2900})" d="{MARK}"/>'
+    f'<path fill="{{ink}}" stroke="{{ink}}" stroke-width="9" stroke-linejoin="round" d="{NOSE}"/>'
+)
 
 
 def drawing(back: str, ink: str, mac: bool = False) -> str:
@@ -49,8 +44,7 @@ def drawing(back: str, ink: str, mac: bool = False) -> str:
         # iOS rounds the corners itself.
         shape, scale = f'<rect x="222" y="234" width="586" height="586" fill="{back}"/>', ""
     return (
-        f'{shape}<g {scale} fill="none" stroke="{ink}" stroke-width="27" stroke-linecap="round" '
-        f'stroke-linejoin="round">{LINES.format(ink=ink)}</g>'
+        f"{shape}<g {scale}>{LINES.format(ink=ink)}</g>"
     )
 
 
@@ -71,6 +65,18 @@ png(ios / "icon-tinted.png", 1024, "#000000", WHITE)
 mac = root / "shells/macos/App/Assets.xcassets/AppIcon.appiconset"
 for size in [16, 32, 64, 128, 256, 512, 1024]:
     png(mac / f"icon-{size}.png", size, DARK, ORANGE, mac=True)
+
+# The other pairings, as alternate iPhone icons (App/AppIcons.swift names them).
+ALTERNATES = {"AppIcon-Night": (DARK, WHITE), "AppIcon-Ember": (ORANGE, NAVY), "AppIcon-Navy": (NAVY, ORANGE), "AppIcon-Bright": (ORANGE, WHITE)}
+catalog = root / "shells/ios/App/Assets.xcassets"
+for name, (back, ink) in ALTERNATES.items():
+    folder = catalog / f"{name}.appiconset"
+    folder.mkdir(exist_ok=True)
+    png(folder / "icon.png", 1024, back, ink)
+    (folder / "Contents.json").write_text(
+        '{\n  "images" : [ { "filename" : "icon.png", "idiom" : "universal", "platform" : "ios", "size" : "1024x1024" } ],\n'
+        '  "info" : { "author" : "xcode", "version" : 1 }\n}\n'
+    )
 
 # Every pairing from the design sheet, to compare: dark/white, orange/navy, dark/orange,
 # navy/orange, light/orange, orange/white.

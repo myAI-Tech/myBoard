@@ -47,6 +47,9 @@ targets:
         TARGETED_DEVICE_FAMILY: "1,2"
         # The smiling "my" keyboard (App/Assets.xcassets, drawn by shells/icon/make-icons.py).
         ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
+        # The other colourways, as alternate icons picked in the app's menu (AppIcons in
+        # KeyboardScreen.swift).
+        ASSETCATALOG_COMPILER_INCLUDE_ALL_APPICON_ASSETS: YES
         MARKETING_VERSION: "0.1"
         CURRENT_PROJECT_VERSION: "1"
         # The Rust core: its C header and module map, and the library for this platform.
