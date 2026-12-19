@@ -4,7 +4,7 @@
 //! halves; on the open Duo, where the hinge keeps the halves where they are, the same drag makes
 //! the keys wider or narrower. Hold **1 and 0** together and drag up or down to make the keys taller or shorter.
 //! Holding both keys of a pair for [`HOLD`] seconds turns them into handles: the two keys are
-//! let go (each was typed once, as any key press is), and from then on those two fingers only
+//! let go (never typed: handle keys wait, see `input::is_handle_key`), and from then on those two fingers only
 //! arrange the board until they lift.
 //!
 //! Pure functions: `pair_held` spots the hold, `drag` turns the fingers' travel into an
@@ -86,24 +86,32 @@ pub struct Grab {
     pub widen: bool,
 }
 
-/// The arrangement with the fingers now at `left` and `right`.
+/// The arrangement with the fingers now at `left` and `right`. Each half follows its own
+/// thumb, rather than both moving about the middle as in a pinch: move only the right thumb
+/// out and only the right half goes with it.
 pub fn drag(g: &Grab, left: Point, right: Point) -> Arrangement {
+    let (moved_left, moved_right) = (left.x - g.left.x, right.x - g.right.x);
     match g.handle {
         Handle::Split => {
             // Each finger moving outwards widens the gap (or the board) by as much.
-            let wider = (right.x - g.right.x) - (left.x - g.left.x);
+            let wider = moved_right - moved_left;
             if g.widen {
                 let width = g.from.width.unwrap_or(1.0) * (g.board_width + wider) / g.board_width.max(1.0);
                 return Arrangement { width: Some(width), ..g.from };
             }
+            // The gap opens about the board's middle, so the middle goes where the thumbs'
+            // middle went: then the left half moves with the left thumb, the right with the right.
             let gap = g.from.gap.unwrap_or(0.0) + wider / g.pitch;
-            Arrangement { gap: Some(gap.max(0.0)), ..g.from }
+            let dx = g.from.dx + (moved_left + moved_right) / 2.0;
+            Arrangement { gap: Some(gap.max(0.0)), dx, ..g.from }
         }
         Handle::Size => {
             // Both fingers up by `rise` points: the keys grow that much taller (the width stays).
+            // The board grows about its middle, so it moves up half as much again: the row
+            // under the thumbs follows them and the bottom row stays put.
             let rise = ((g.left.y - left.y) + (g.right.y - right.y)) / 2.0;
             let height = g.from.height.unwrap_or(1.0) * (g.board_height + rise) / g.board_height.max(1.0);
-            Arrangement { height: Some(height), ..g.from }
+            Arrangement { height: Some(height), dy: g.from.dy - rise / 2.0, ..g.from }
         }
     }
 }
@@ -155,6 +163,20 @@ mod tests {
         let together = drag(&g, Point::new(130.0, 100.0), Point::new(130.0, 100.0));
         assert_eq!(together.gap, Some(0.0), "never less than joined");
         assert_eq!(apart.scale, 1.0, "splitting leaves the size alone");
+        assert_eq!(apart.dx, 0.0, "both thumbs out as far: the middle stays");
+    }
+
+    #[test]
+    fn each_half_follows_its_own_thumb() {
+        // Only the right thumb moves out, 50 points: one key of gap, and the middle moves
+        // 25 points right, so the left half stays where it was and the right half goes 50.
+        let g = grab(Handle::Split);
+        let right_only = drag(&g, Point::new(100.0, 100.0), Point::new(210.0, 100.0));
+        assert_eq!((right_only.gap, right_only.dx), (Some(1.0), 25.0));
+        // 1+0 dragged up 50: 50 points taller, and up 25, so the bottom row stays put.
+        let s = grab(Handle::Size);
+        let up = drag(&s, Point::new(100.0, 50.0), Point::new(160.0, 50.0));
+        assert_eq!(up.dy, -25.0);
     }
 
     #[test]
