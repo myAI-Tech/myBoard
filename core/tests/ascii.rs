@@ -3,7 +3,7 @@
 //! run them through the real input reducer, and check the key message it sends is the key (and
 //! Shift) a US keyboard uses for that character.
 
-use myboard_core::dsl::{Board, Library};
+use myboard_core::dsl::{Board, LayerName, Library};
 use myboard_core::geometry::Point;
 use myboard_core::input::{self, Event, InputState, Output, Phase};
 use myboard_core::keys::{KeyId, Modifiers};
@@ -14,8 +14,11 @@ use myboard_core::reach;
 /// The keys to hold, in order, to type `c` on `board` (the last is the one that types).
 fn recipe(board: &Board, c: char) -> Option<Vec<KeyId>> {
     let on = |k: &KeyId| board.keys().any(|b| b == *k);
-    let direct =
-        KeyId::for_char(c).filter(|(k, _)| on(k)).map(|(k, shift)| if shift { vec![KeyId::Shift, k] } else { vec![k] });
+    // (Not with Shift on a key the board's shift layer types differently: period as `?`.)
+    let reshifted = |k: &KeyId| board.layers.get(&LayerName::Shift).is_some_and(|m| m.contains_key(k));
+    let direct = KeyId::for_char(c)
+        .filter(|(k, shift)| on(k) && !(*shift && reshifted(k)))
+        .map(|(k, shift)| if shift { vec![KeyId::Shift, k] } else { vec![k] });
     // Through a layer: [switch, (Shift,) key].
     let layered = || {
         board.layers.iter().filter(|(l, _)| on(&l.toggle_key())).find_map(|(layer, entries)| {
@@ -24,7 +27,7 @@ fn recipe(board: &Board, c: char) -> Option<Vec<KeyId>> {
                 let shifted = target.key_and_shift().is_some_and(|(tk, s)| !s && tk.facts().shifted == Some(c));
                 match (plain, shifted) {
                     (true, _) => Some(vec![layer.toggle_key(), *k]),
-                    (false, true) => Some(vec![layer.toggle_key(), KeyId::Shift, *k]),
+                    (false, true) if *layer != LayerName::Shift => Some(vec![layer.toggle_key(), KeyId::Shift, *k]),
                     _ => None,
                 }
             })

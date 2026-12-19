@@ -142,7 +142,7 @@ share = 0.2                    # with "above": the least share of the height it 
   for it before the board is sized; the board is then centred vertically in the rest.
 - `between`: the gap between the halves, when it's at least half a key wide.
 
-### `[layer.sym]` and `[layer.num]`
+### `[layer.sym]`, `[layer.num]` and `[layer.shift]`
 
 While a layer is on, its keys type something else:
 
@@ -157,8 +157,17 @@ q = "1"
 tab = "esc"    # a key name, for keys that type no character
 ```
 
+`[layer.shift]` is what a key types with Shift where that differs from a Mac keyboard. The
+built-in boards make it work as on a phone (the key shows it too):
+
+```toml
+[layer.shift]
+period = "?"   # not >
+comma = "!"    # not <  (both still on Sym)
+```
+
 A value of one character is that character; a longer value is a key id. Layers only work on
-boards that have the switch key (`sym` or `num`). With `inherits_layers`, a board starts from
+boards that have the switch key (`sym`, `num` or `shift`). With `inherits_layers`, a board starts from
 another board's layers and its own entries win.
 
 ### Checks when the boards load

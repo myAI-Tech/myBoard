@@ -27,6 +27,13 @@ pub fn legend(key: KeyId, layer: Option<LayerName>, shifted: bool, layers: &Laye
                 .unwrap_or_else(|| t.key_and_shift().map_or_else(String::new, |(k, _)| k.legend()));
         }
     }
+    // Shifted, a key the board types differently (period as `?`) shows that.
+    if shifted
+        && layer.is_none()
+        && let Some(c) = layers.get(&LayerName::Shift).and_then(|m| m.get(&key)).and_then(|t| t.char_typed())
+    {
+        return c.to_string();
+    }
     let facts = key.facts();
     match (facts.plain, facts.shifted) {
         (Some(c), _) if c.is_ascii_alphabetic() => if shifted { c.to_ascii_uppercase() } else { c }.to_string(),
