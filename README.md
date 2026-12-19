@@ -64,12 +64,12 @@ dock, and polish the Mac menu-bar app.
 On a Mac with Xcode, Homebrew and Rust (via rustup):
 
 ```bash
-./shells/macos/setup.sh       # the Mac side, as a menu-bar app (or: cargo run -p myboard-mac)
+./shells/macos/install.sh     # the Mac side: builds the menu-bar app into Applications and starts it
 ./shells/ios/setup.sh         # builds the core for iOS and opens the app in Xcode
 ```
 
-Run the **myBoardMac** scheme first: a keyboard icon appears in the menu bar, showing a QR
-code. Then run the **myBoard** scheme on your iPhone, tap the status at the top left, and scan
+A keyboard icon appears in the Mac's menu bar, showing a QR code (run `install.sh` again after
+each update; `cargo run -p myboard-mac` still works for debugging the host). Then run the **myBoard** scheme on your iPhone, tap the status at the top left, and scan
 that QR code (or type its 6-digit code). The step-by-step walkthrough, with fixes for the
 usual snags, is in [shells/macos/README.md](shells/macos/README.md#pair-your-phone). Details: [shells/ios/README.md](shells/ios/README.md) and
 [hosts/macos/README.md](hosts/macos/README.md).

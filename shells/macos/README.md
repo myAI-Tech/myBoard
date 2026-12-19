@@ -3,7 +3,27 @@
 A keyboard icon in the menu bar. Click it to see which phone is connected, to pair a new
 phone (a QR code to scan, or a 6-digit code to type), and to start myBoard at login.
 
-## Open it in Xcode
+## Install it (and update it)
+
+```sh
+./shells/macos/install.sh
+```
+
+Builds the app with the Rust host inside, puts it in **Applications** (replacing the copy
+there), and starts it. Run it again after every update: it quits the running copy and any
+Terminal host first. This is the everyday way to run myBoard on your Mac, with the
+menu-bar icon, the app icon, Launchpad and Spotlight, and *Start at login*.
+
+The first time, it needs your signing team: open the project once with `setup.sh` (below)
+and pick your team, or run `MYBOARD_TEAM=<your Team ID> ./shells/macos/install.sh`. It's
+remembered in `shells/macos/.team`, which git ignores. Signed with the same team, macOS keeps
+the Accessibility permission across updates.
+
+Only keep one myBoard: the one in Applications. If an older copy shows up in Launchpad or in
+*Privacy & Security > Accessibility* (one Xcode ran from its build folder, or an earlier
+archive), quit it, remove it from Accessibility with −, and delete it.
+
+## Open it in Xcode (to work on it)
 
 ```sh
 ./shells/macos/setup.sh
@@ -17,9 +37,8 @@ phone (a QR code to scan, or a 6-digit code to type), and to start myBoard at lo
    Security > Accessibility*. Turn it on. The panel says "can't type" until you do, and
    notices by itself when you have. (Signed with your team, the permission survives rebuilds;
    an unsigned build loses it every time, see [docs/DEVICE_NOTES.md](../../docs/DEVICE_NOTES.md).)
-4. Optional: **Product > Archive > Distribute App > Copy App** gives a `myBoard.app` to keep
-   in Applications, so you don't need Xcode open. Then turn on *Start at login* in its panel
-   (it only works for an app in Applications, not one run from Xcode's build folder).
+4. To keep it without Xcode, use `install.sh` (above) rather than running from Xcode: a copy
+   run from Xcode's build folder is a second app, and *Start at login* doesn't work for it.
 
 Quit the Terminal host (`cargo run -p myboard-mac`) before running the app. Both work, but
 two hosts on one Mac advertise the same name and the second gets " (2)" added, which is
@@ -55,6 +74,7 @@ code).
 | file | what it does |
 |------|--------------|
 | `project.yml` | the Xcode project, as text (XcodeGen) |
+| `install.sh` | builds the app and installs it in Applications; run after each update |
 | `setup.sh` | generates the project and opens Xcode |
 | `build-host.sh` | builds the Rust host (`hosts/macos`) and copies it into the app; Xcode runs it on every build |
 | `App/MyBoardMacApp.swift` | the menu-bar icon and its panel: status, QR code, start at login |
