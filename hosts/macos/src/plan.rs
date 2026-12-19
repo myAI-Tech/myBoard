@@ -14,6 +14,32 @@ pub mod flags {
     pub const CONTROL: u64 = 0x0004_0000;
     pub const OPTION: u64 = 0x0008_0000;
     pub const COMMAND: u64 = 0x0010_0000;
+    /// A real keyboard sets these on the arrow keys (and Fn on the other function-row and
+    /// navigation keys). macOS's own shortcuts, such as Control+arrow for Spaces and Mission
+    /// Control, ignore an arrow without them.
+    pub const NUMERIC_PAD: u64 = 0x0020_0000;
+    pub const SECONDARY_FN: u64 = 0x0080_0000;
+}
+
+/// Mac key codes.
+mod code {
+    pub const CONTROL: u16 = 59;
+    /// Left, right, down, up.
+    pub const ARROWS: [u16; 4] = [123, 124, 125, 126];
+    /// F1 to F12, Home, End, Page Up and Down, forward delete: the keys a Mac keyboard sends
+    /// with Fn set.
+    pub const FN_KEYS: [u16; 17] = [122, 120, 99, 118, 96, 97, 98, 100, 101, 109, 103, 111, 115, 119, 116, 121, 117];
+}
+
+/// The flags a real keyboard adds to `code` (Fn and keypad on the arrows).
+fn key_flags(code: u16) -> u64 {
+    if code::ARROWS.contains(&code) {
+        flags::NUMERIC_PAD | flags::SECONDARY_FN
+    } else if code::FN_KEYS.contains(&code) {
+        flags::SECONDARY_FN
+    } else {
+        0
+    }
 }
 
 /// Two clicks closer than this (seconds and points) make a double click.
@@ -80,7 +106,11 @@ pub fn swipe_hotkey(direction: Direction) -> (KeyId, Modifiers) {
 pub fn plan(msg: &Message, held: &Held, pointer: (f64, f64), screen: Bounds, now: f64) -> (Held, Vec<Post>) {
     match *msg {
         Message::Key { usage, mods, down } => {
-            let post = keys::mac_virtual_key(usage).map(|code| Post::Key { code, down, flags: mac_flags(mods) });
+            let post = keys::mac_virtual_key(usage).map(|code| Post::Key {
+                code,
+                down,
+                flags: mac_flags(mods) | key_flags(code),
+            });
             (held.clone(), post.into_iter().collect())
         }
         Message::Pointer { dx, dy } => {
@@ -106,7 +136,15 @@ pub fn plan(msg: &Message, held: &Held, pointer: (f64, f64), screen: Bounds, now
             let (key, mods) = swipe_hotkey(direction);
             let code = key.usage().and_then(keys::mac_virtual_key).expect("arrow keys have Mac codes");
             let f = mac_flags(mods);
-            (held.clone(), vec![Post::Key { code, down: true, flags: f }, Post::Key { code, down: false, flags: f }])
+            // Control pressed and let go around the arrow, as a person does: some Macs only take
+            // the Spaces and Mission Control shortcuts that way.
+            let posts = vec![
+                Post::Key { code: code::CONTROL, down: true, flags: f },
+                Post::Key { code, down: true, flags: f | key_flags(code) },
+                Post::Key { code, down: false, flags: f | key_flags(code) },
+                Post::Key { code: code::CONTROL, down: false, flags: 0 },
+            ];
+            (held.clone(), posts)
         }
         // Handshake frames, pings and names never get here; nothing to post for them.
         _ => (held.clone(), Vec::new()),
@@ -181,8 +219,11 @@ mod tests {
         let msg = Message::Swipe { fingers: 3, direction: Direction::Up };
         let (_, posts) = plan(&msg, &Held::default(), (0.0, 0.0), SCREEN, 0.0);
         let up = keys::mac_virtual_key(KeyId::Up.usage().unwrap()).unwrap();
-        assert_eq!(posts[0], Post::Key { code: up, down: true, flags: flags::CONTROL });
-        assert_eq!(posts.len(), 2);
+        let arrow = flags::CONTROL | flags::NUMERIC_PAD | flags::SECONDARY_FN;
+        assert_eq!(posts[0], Post::Key { code: code::CONTROL, down: true, flags: flags::CONTROL });
+        assert_eq!(posts[1], Post::Key { code: up, down: true, flags: arrow }, "with the arrow's own Fn flags");
+        assert_eq!(posts[2], Post::Key { code: up, down: false, flags: arrow });
+        assert_eq!(posts[3], Post::Key { code: code::CONTROL, down: false, flags: 0 });
     }
 
     #[test]
