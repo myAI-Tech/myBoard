@@ -19,18 +19,25 @@ rustup default stable     # once: installs the stable toolchain
 `which cargo` should now print `/opt/homebrew/opt/rustup/bin/cargo`. (`setup.sh` and the Xcode
 build step find rustup there by themselves, even without the PATH line.)
 
-`setup.sh` adds the iOS targets to Rust, builds the core, generates `myBoard.xcodeproj` from
-`project.yml` and opens it. Then in Xcode:
+`setup.sh` first builds and installs the Mac app (`shells/macos/install.sh`), because the
+phone is only half of myBoard. Then it adds the iOS targets to Rust, builds the core, generates
+`myBoard.xcodeproj` from `project.yml` and opens it. Then in Xcode:
 
 1. Pick the **myBoard** scheme and your iPhone (or an iOS Simulator) at the top.
-2. Select the **myBoard** target > **Signing & Capabilities** > choose your **Team**. (This
-   stays on your Mac: the project file isn't committed, and `project.yml` keeps
-   `DEVELOPMENT_TEAM` empty on purpose.)
-3. Press **Run** (⌘R).
+2. Press **Run** (⌘R).
 
-On the Mac, start the other side with `cargo run -p myboard-mac` (see
-[hosts/macos/README.md](../../hosts/macos/README.md)). It prints a 6-digit code; tap the
-status at the top left of the phone, pick the Mac and type the code. After that the phone
+**Your signing team** is found once and remembered: `shells/team.sh` takes it from
+`MYBOARD_TEAM`, or from the team you picked in either Xcode project, and keeps it in
+`shells/.team` (gitignored). Both `project.yml` files read it (`${MYBOARD_TEAM}`), so
+regenerating a project keeps your team. The very first time, with no team anywhere, run
+`MYBOARD_TEAM=<your Team ID> ./shells/ios/setup.sh`, or open either project, pick your team
+under **Signing & Capabilities**, and run `setup.sh` again. Your Team ID is the 10-character
+code in `grep DEVELOPMENT_TEAM shells/ios/myBoard.xcodeproj/project.pbxproj`, or under
+Membership details at developer.apple.com.
+
+On the Mac, the other side is already running: the myBoard icon in the menu bar (see
+[shells/macos/README.md](../macos/README.md)). Its panel shows a QR code and a 6-digit code;
+tap the status at the top left of the phone and scan it, or pick the Mac and type the code. After that the phone
 reconnects by itself.
 
 The Simulator can't reach a Mac's Bonjour reliably and has no multi-finger touch, so use a

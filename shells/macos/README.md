@@ -16,7 +16,9 @@ menu-bar icon, the app icon, Launchpad and Spotlight, and *Start at login*.
 
 The first time, it needs your signing team: open the project once with `setup.sh` (below)
 and pick your team, or run `MYBOARD_TEAM=<your Team ID> ./shells/macos/install.sh`. It's
-remembered in `shells/macos/.team`, which git ignores. Signed with the same team, macOS keeps
+remembered in `shells/.team`, which git ignores (`shells/team.sh`), and both apps use it.
+`shells/ios/setup.sh` runs this script first, so building the phone app installs the Mac
+app too. Signed with the same team, macOS keeps
 the Accessibility permission across updates.
 
 Only keep one myBoard: the one in Applications. If an older copy shows up in Launchpad or in
@@ -29,8 +31,9 @@ archive), quit it, remove it from Accessibility with −, and delete it.
 ./shells/macos/setup.sh
 ```
 
-1. Pick the **myBoardMac** scheme, then under *Signing & Capabilities* pick your team (any
-   Apple ID works; leave `DEVELOPMENT_TEAM` empty in `project.yml`, never commit it).
+1. Pick the **myBoardMac** scheme. Your team is already set if `install.sh` or the iOS
+   `setup.sh` has found it; otherwise pick it under *Signing & Capabilities* (any Apple ID
+   works). It's never written into `project.yml`.
 2. Press **Run**. There's no window and no Dock icon: a keyboard icon appears in the menu
    bar. Xcode builds the Rust host and puts it inside the app (`build-host.sh`).
 3. The first time, macOS asks to allow **myBoard** under *System Settings > Privacy &

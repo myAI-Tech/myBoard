@@ -64,8 +64,8 @@ dock, and polish the Mac menu-bar app.
 On a Mac with Xcode, Homebrew and Rust (via rustup):
 
 ```bash
-./shells/macos/install.sh     # the Mac side: builds the menu-bar app into Applications and starts it
-./shells/ios/setup.sh         # builds the core for iOS and opens the app in Xcode
+./shells/ios/setup.sh         # both halves: installs the Mac menu-bar app, then opens the iPhone app in Xcode
+./shells/macos/install.sh     # the Mac side alone: rebuild and reinstall after each update
 ```
 
 A keyboard icon appears in the Mac's menu bar, showing a QR code (run `install.sh` again after

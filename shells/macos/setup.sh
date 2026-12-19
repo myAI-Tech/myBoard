@@ -12,6 +12,7 @@ need xcodebuild "Install Xcode from the App Store, open it once, then run: xcode
 need xcodegen   "Install it with: brew install xcodegen"
 need cargo      "Install Rust with: brew install rustup && rustup default stable"
 
+source "$HERE/../team.sh" # your signing team, so the new project keeps it
 cd "$HERE"
 xcodegen generate
 open myBoardMac.xcodeproj

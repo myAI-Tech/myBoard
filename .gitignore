@@ -13,5 +13,6 @@ shells/ios/Widgets/MyBoardWidgets.entitlements
 # The Mac menu-bar app's generated project and Info.plist (from project.yml).
 shells/macos/*.xcodeproj/
 shells/macos/App/Info.plist
-# Your signing team for shells/macos/install.sh: a Team ID is never committed.
+# Your signing team (shells/team.sh): a Team ID is never committed.
+shells/.team
 shells/macos/.team

@@ -31,7 +31,7 @@ bytes, and ask the core what to do.
 | [`core/`](core/) | `myboard-core`, the Rust library with every rule: layouts, touches, gestures, the wire format, pairing, encryption, privacy checks. Pure functions, no I/O. | [`core/src/lib.rs`](core/src/lib.rs): a table of its modules |
 | [`core/tests/`](core/tests/) | tests that use the core from outside: every board can type all of ASCII, layout snapshots, exact protocol bytes, whole connections | [`session.rs`](core/tests/session.rs) |
 | [`ffi/`](ffi/) | `myboard-ffi`, the bridge that lets Swift (and later Kotlin) call the core, made with UniFFI | [`ffi/src/lib.rs`](ffi/src/lib.rs) |
-| [`shells/ios/`](shells/ios/) | the iPhone / iPad / Duo app (SwiftUI). Open it in Xcode with `./shells/ios/setup.sh` | [`shells/ios/README.md`](shells/ios/README.md) |
+| [`shells/ios/`](shells/ios/) | the iPhone / iPad / Duo app (SwiftUI). `./shells/ios/setup.sh` installs the Mac app, then opens this one in Xcode; `shells/team.sh` keeps your signing team for both | [`shells/ios/README.md`](shells/ios/README.md) |
 | [`shells/macos/`](shells/macos/) | the Mac menu-bar app: runs the host, shows the pairing QR code. Install or update it with `./shells/macos/install.sh`; open it in Xcode with `./shells/macos/setup.sh` | [`shells/macos/README.md`](shells/macos/README.md) |
 | [`shells/icon/`](shells/icon/) | `make-icons.py`: draws the app icons (the smiling "my" keyboard: light, dark and tinted) into both apps' asset catalogs | the script's header |
 | [`hosts/macos/`](hosts/macos/) | `myboard-mac`, the Mac side. Run it with `cargo run -p myboard-mac` | [`hosts/macos/README.md`](hosts/macos/README.md) |

@@ -11,8 +11,9 @@ settings:
   base:
     SWIFT_VERSION: "5.0"
     CODE_SIGN_STYLE: Automatic
-    # Set your own team in Xcode (Signing & Capabilities). Never commit a Team ID here.
-    DEVELOPMENT_TEAM: ""
+    # Your team, from the environment (shells/team.sh finds it and remembers it in the
+    # gitignored shells/.team). Never write a Team ID here.
+    DEVELOPMENT_TEAM: ${MYBOARD_TEAM}
     # The build script writes Generated/, outside Xcode's script sandbox.
     ENABLE_USER_SCRIPT_SANDBOXING: NO
 targets:
