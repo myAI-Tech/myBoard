@@ -135,7 +135,7 @@ mod tests {
     #[test]
     fn the_default_theme_loads() {
         let t = Theme::parse(crate::builtin::THEME).unwrap();
-        assert_eq!(t.color("accent"), Color::parse("#0a84ff"));
+        assert_eq!(t.color("accent"), Color::parse("#e9452a"));
         assert!(t.keys.gap > 0.0 && t.keys.gap < 0.5);
     }
 
