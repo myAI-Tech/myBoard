@@ -9,8 +9,8 @@
 # Terminal host) first, so only one host is ever advertising.
 #
 # Signing: the app is signed with your own team, so macOS keeps its Accessibility permission
-# across updates. The team comes from MYBOARD_TEAM, or the one you picked in Xcode, and is
-# remembered in shells/macos/.team (gitignored: a Team ID is never committed).
+# across updates. shells/team.sh finds the team (MYBOARD_TEAM, or the one you picked in Xcode)
+# and remembers it in shells/.team (gitignored: a Team ID is never committed).
 set -euo pipefail
 HERE="$(cd "$(dirname "$0")" && pwd)"
 export PATH="$HOME/.cargo/bin:/opt/homebrew/opt/rustup/bin:/usr/local/opt/rustup/bin:$PATH"
@@ -21,23 +21,18 @@ need xcodegen   "Install it with: brew install xcodegen"
 need cargo      "Install Rust with: brew install rustup && rustup default stable"
 
 PROJECT="$HERE/myBoardMac.xcodeproj"
-TEAM_FILE="$HERE/.team"
 APP_ID="org.myai.myboard.mac"
 DEST="/Applications/myBoard.app"
 
 # 1. The signing team: given, remembered, or the one set in Xcode.
-TEAM="${MYBOARD_TEAM:-}"
-[ -z "$TEAM" ] && [ -f "$TEAM_FILE" ] && TEAM="$(tr -d '[:space:]' < "$TEAM_FILE")"
-if [ -z "$TEAM" ] && [ -f "$PROJECT/project.pbxproj" ]; then
-  TEAM="$(grep -o 'DEVELOPMENT_TEAM = [A-Z0-9]\{10\}' "$PROJECT/project.pbxproj" | head -1 | awk '{print $3}' || true)"
-fi
+source "$HERE/../team.sh"
+TEAM="$MYBOARD_TEAM"
 if [ -z "$TEAM" ]; then
   echo "No signing team yet. Either open the project once (./shells/macos/setup.sh), pick your" >&2
   echo "team under Signing & Capabilities, and run this again; or run:" >&2
   echo "  MYBOARD_TEAM=<your 10-character Team ID> ./shells/macos/install.sh" >&2
   exit 1
 fi
-echo "$TEAM" > "$TEAM_FILE"
 
 # 2. Build. The project is generated fresh (it picks up new files); the team is passed here,
 #    so nothing has to be set in Xcode again.
