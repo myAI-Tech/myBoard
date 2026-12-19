@@ -19,6 +19,11 @@ struct KeyboardScreen: View {
     /// The wider of the left and right safe-area insets (rounded corners, the camera): the top
     /// bar's buttons keep out of it; the keys only avoid the real cutout.
     @State private var sideInset: CGFloat = 0
+    /// The status bar's height (0 sideways, where iOS hides it on iPhone).
+    @State private var topInset: CGFloat = 0
+    /// Keep the status bar, so the Dynamic Island goes on showing what's playing, timers and
+    /// the like: the board starts below it. Off gives the keys the whole glass.
+    @AppStorage("showIsland") private var showIsland = true
 
     var body: some View {
         GeometryReader { proxy in
@@ -50,12 +55,18 @@ struct KeyboardScreen: View {
             .onChange(of: screen, initial: true) { model.update(screen: screen, posture: posture) }
             .onChange(of: posture) { model.update(screen: screen, posture: posture) }
         }
+        // With the status bar shown, everything starts below it (the core sees a shorter screen).
+        .padding(.top, showIsland ? topInset : 0)
         .ignoresSafeArea()
         // Measured here, outside `ignoresSafeArea` (inside it's 0). Don't ask the UIKit window
         // for it while drawing: that made SwiftUI drop part of the update, so Arrange showed
         // its bar but the keys still typed.
         .onGeometryChange(for: CGFloat.self) { max($0.safeAreaInsets.leading, $0.safeAreaInsets.trailing) } action: { sideInset = $0 }
-        .statusBarHidden()
+        .onGeometryChange(for: CGFloat.self) { $0.safeAreaInsets.top } action: { topInset = $0 }
+        // Hiding the status bar also hides the Dynamic Island's Live Activities (Music, timers).
+        .statusBarHidden(!showIsland)
+        // Light status bar text on the dark glass.
+        .preferredColorScheme(.dark)
         // A swipe up from the bottom edge (typing on the bottom row, or the trackpad) mustn't
         // close the app: the system asks for a second swipe first, and the home bar hides.
         .defersSystemGestures(on: .all)
@@ -221,6 +232,7 @@ struct KeyboardScreen: View {
                 Label("Computer when \(Positions.title(model.position))", systemImage: "rectangle.2.swap")
             }
             .pickerStyle(.menu)
+            Toggle(isOn: $showIsland) { Label("Dynamic Island and status bar", systemImage: "capsule.portrait") }
             Picker(selection: Binding(get: { AppIcons.current }, set: { AppIcons.use($0) })) {
                 ForEach(AppIcons.all, id: \.name) { Text($0.title).tag($0.name) }
             } label: {
