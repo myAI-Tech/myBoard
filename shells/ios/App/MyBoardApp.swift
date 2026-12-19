@@ -30,6 +30,8 @@ struct MyBoardApp: App {
     var body: some Scene {
         WindowGroup {
             KeyboardScreen()
+                // The icon's orange for buttons, checkmarks and switches everywhere.
+                .tint(Color(red: 0xE9 / 255, green: 0x45 / 255, blue: 0x2A / 255))
                 // A myboard://pair link (the system camera scanned the computer's QR code):
                 // open the pairing sheet filled in. Pairing still waits for a tap on Pair.
                 .onOpenURL { url in

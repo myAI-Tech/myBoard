@@ -232,6 +232,9 @@ struct KeyboardScreen: View {
                 Label("Computer when \(Positions.title(model.position))", systemImage: "rectangle.2.swap")
             }
             .pickerStyle(.menu)
+            Toggle(isOn: Binding(get: { model.shiftToggles }, set: { model.shiftToggles = $0 })) {
+                Label("Tap Shift for one capital", systemImage: "shift")
+            }
             Toggle(isOn: $showIsland) { Label("Dynamic Island and status bar", systemImage: "capsule.portrait") }
             Picker(selection: Binding(get: { AppIcons.current }, set: { AppIcons.use($0) })) {
                 ForEach(AppIcons.all, id: \.name) { Text($0.title).tag($0.name) }

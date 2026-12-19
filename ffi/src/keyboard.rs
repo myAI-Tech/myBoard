@@ -620,7 +620,7 @@ impl State {
             .map(|k| {
                 let legend = face::legend(k.key, self.input.layer(), shifted, &board.layers);
                 let lamp = match k.key {
-                    KeyId::Shift => Some(self.input.caps_lock),
+                    KeyId::Shift => Some(self.input.caps_lock || self.input.shift_once),
                     KeyId::Sym => Some(self.input.sym),
                     KeyId::Num => Some(self.input.num),
                     _ => None,
@@ -812,6 +812,11 @@ impl Keyboard {
         let mut s = self.state.lock().unwrap();
         s.screen = Some(screen);
         s.relayout();
+    }
+
+    /// Shift as a toggle (a tap shifts the next key) or held (the default).
+    pub fn set_shift_toggles(&self, on: bool) {
+        self.state.lock().unwrap().input.tuning.shift_toggles = on;
     }
 
     /// The device is held differently: switch boards.

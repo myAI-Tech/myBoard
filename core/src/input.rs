@@ -104,6 +104,9 @@ pub struct Tuning {
     pub stick_dead: f64,
     pub stick_full: f64,
     pub stick_speed: f64,
+    /// Shift as a toggle: a tap shifts the next key only (two taps still lock caps), instead
+    /// of shifting only while it's held.
+    pub shift_toggles: bool,
 }
 
 impl Default for Tuning {
@@ -122,6 +125,7 @@ impl Default for Tuning {
             stick_dead: 1.5,
             stick_full: 18.0,
             stick_speed: 1400.0,
+            shift_toggles: false,
         }
     }
 }
@@ -175,6 +179,8 @@ pub struct InputState {
     /// Fingers down, by touch id. A `BTreeMap` so key repeats come out in a fixed order.
     fingers: BTreeMap<u32, Finger>,
     pub caps_lock: bool,
+    /// Shift tapped with `shift_toggles` on: the next key is shifted, then this clears.
+    pub shift_once: bool,
     /// Layers switched on.
     pub sym: bool,
     pub num: bool,
@@ -204,6 +210,7 @@ impl InputState {
             auto_trackpad: false,
             fingers: BTreeMap::new(),
             caps_lock: false,
+            shift_once: false,
             sym: false,
             num: false,
             last_shift_tap: None,
@@ -224,7 +231,7 @@ impl InputState {
             Finger::Key { key, .. } => key.modifier(),
             _ => None,
         });
-        let caps = self.caps_lock.then_some(Modifiers::SHIFT);
+        let caps = (self.caps_lock || self.shift_once).then_some(Modifiers::SHIFT);
         held.chain(caps).fold(Modifiers::NONE, Modifiers::union)
     }
 
@@ -615,14 +622,21 @@ impl InputState {
             Finger::Key { key, sent, add_shift, down_at, .. } => {
                 let mods = with_shift(self.modifiers(), add_shift);
                 if key == KeyId::Shift && t - down_at < self.tuning.tap_time {
-                    // A quick tap; two in a row lock (or unlock) caps.
+                    // A quick tap; two in a row lock (or unlock) caps. As a toggle, one tap
+                    // shifts the next key.
                     match self.last_shift_tap {
                         Some(last) if t - last < self.tuning.double_tap_time => {
                             self.caps_lock = !self.caps_lock;
+                            self.shift_once = false;
                             self.last_shift_tap = None;
                         }
-                        _ => self.last_shift_tap = Some(t),
+                        _ => {
+                            self.shift_once = self.tuning.shift_toggles && !self.caps_lock && !self.shift_once;
+                            self.last_shift_tap = Some(t);
+                        }
                     }
+                } else if key.modifier().is_none() {
+                    self.shift_once = false; // used up by this key
                 }
                 sent.usage().map_or_else(Vec::new, |u| vec![key_msg(u, mods, false)])
             }
@@ -630,6 +644,7 @@ impl InputState {
             Finger::Space { .. } if !cancelled => {
                 let (sent, add_shift) = self.layered(KeyId::Space, layers);
                 let mods = with_shift(self.modifiers(), add_shift);
+                self.shift_once = false;
                 sent.usage().map_or_else(Vec::new, |u| vec![key_msg(u, mods, true), key_msg(u, mods, false)])
             }
             Finger::Space { .. } => Vec::new(),
@@ -750,6 +765,29 @@ mod tests {
         assert_eq!(s.pressed(), BTreeSet::from([KeyId::Shift, KeyId::A, KeyId::S]));
         assert_eq!(run(&mut s, touch(1, Ended, 0.0, 0.0, 0.5, Zone::Key(KeyId::Shift))), [key(0xE1, NONE, false)]);
         assert_eq!(run(&mut s, touch(2, Ended, 0.0, 0.0, 0.5, Zone::Key(KeyId::A))), [key(0x04, NONE, false)]);
+    }
+
+    #[test]
+    fn shift_as_a_toggle_shifts_the_next_key_only() {
+        let mut s = InputState::new(Tuning { shift_toggles: true, ..Tuning::default() });
+        run(&mut s, touch(1, Began, 0.0, 0.0, 0.0, Zone::Key(KeyId::Shift)));
+        run(&mut s, touch(1, Ended, 0.0, 0.0, 0.05, Zone::Key(KeyId::Shift)));
+        assert!(s.modifiers().contains(SHIFT), "tapped: on, with no finger on it");
+        // The next key comes out shifted, down and up; then Shift is off again.
+        assert_eq!(run(&mut s, touch(2, Began, 0.0, 0.0, 1.0, Zone::Key(KeyId::A))), [key(0x04, SHIFT, true)]);
+        assert_eq!(run(&mut s, touch(2, Ended, 0.0, 0.0, 1.05, Zone::Key(KeyId::A))), [key(0x04, SHIFT, false)]);
+        assert!(!s.modifiers().contains(SHIFT));
+        // Tapped twice quickly: caps lock, as before.
+        for t in [2.0, 2.2] {
+            run(&mut s, touch(1, Began, 0.0, 0.0, t, Zone::Key(KeyId::Shift)));
+            run(&mut s, touch(1, Ended, 0.0, 0.0, t + 0.05, Zone::Key(KeyId::Shift)));
+        }
+        assert!(s.caps_lock && !s.shift_once);
+        // Off (the default): a tap alone shifts nothing.
+        let mut plain = InputState::default();
+        run(&mut plain, touch(1, Began, 0.0, 0.0, 0.0, Zone::Key(KeyId::Shift)));
+        run(&mut plain, touch(1, Ended, 0.0, 0.0, 0.05, Zone::Key(KeyId::Shift)));
+        assert!(!plain.modifiers().contains(SHIFT));
     }
 
     #[test]
