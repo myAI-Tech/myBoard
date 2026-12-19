@@ -49,6 +49,11 @@ pkill -x myboard-mac 2>/dev/null || true
 sleep 1
 rm -rf "$DEST"
 ditto "$BUILT" "$DEST"
+# Only the copy in Applications should exist: drop the build's own, so Launchpad and Spotlight
+# don't list a second myBoard.
+LSREGISTER=/System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister
+"$LSREGISTER" -u "$BUILT" 2>/dev/null || true
+rm -rf "$BUILT"
 
 # 4. Start it.
 open "$DEST"
