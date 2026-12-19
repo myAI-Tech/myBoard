@@ -40,8 +40,17 @@ final class KeyboardModel {
     @ObservationIgnored private var frameTimer: CADisplayLink?
     @ObservationIgnored private let haptic = UIImpactFeedbackGenerator(style: .light)
 
+    /// Shift as a toggle: tap it and the next key is shifted (two taps still lock caps).
+    var shiftToggles: Bool = UserDefaults.standard.bool(forKey: "shiftToggles") {
+        didSet {
+            UserDefaults.standard.set(shiftToggles, forKey: "shiftToggles")
+            keyboard.setShiftToggles(on: shiftToggles)
+        }
+    }
+
     private init() {
         keyboard = Keyboard(posture: .slab)
+        keyboard.setShiftToggles(on: UserDefaults.standard.bool(forKey: "shiftToggles"))
         look = keyboard.look()
         picture = keyboard.picture()
     }
