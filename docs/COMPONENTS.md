@@ -29,6 +29,8 @@ screen (size, hinge, camera)      ─┘                                        
 | **Handles** | hold G+H and pull to split or join; hold 1+0 and drag to move up or down | `handles.rs` | live, through the board |
 | **Pointing stick** | a ring round the camera (or where you drag it) that moves the pointer | `arrange.rs` (`stick`, `stick_at`), `input.rs` | `KeyboardScreen.swift` |
 | **Camera menu** | the ring round the camera, which keys keep clear of; tap for the menu | `arrange.rs` (`beside` the ring) | `cameraMenu` in `KeyboardScreen.swift` |
+| **Island** | on the closed Duo, a capsule round the camera like the Dynamic Island: the connection dot and the computer's number. Tap: the controls (computer, Trackpad/Keys, Arrange, pause). Hold: the whole menu. Drag: anywhere, and it stays; "Put the island back" returns it. Keys keep clear of it by the camera | `arrange.rs` (`island`, `island_at`) | `island` in `KeyboardScreen.swift` |
+| **One-handed arc** | One hand, held upright: the whole board joined and fanned round the holding thumb along the bottom, full width; the camera's side picks the thumb unless you choose one | `arrange.rs` (`one_thumb_arc`, `holding_hand`) | as keys; "One hand" in the menu |
 
 ## The glass round the keys
 
@@ -46,7 +48,7 @@ screen (size, hinge, camera)      ─┘                                        
 
 | component | what it is | where |
 |---|---|---|
-| **Top bar** | status dot (connected, waiting, paused), computer name, Arrange, Pair, "…" | `KeyboardScreen.swift` |
+| **Top bar** | status dot (connected, waiting, paused), computer name, Arrange, Pair, "…"; on the closed Duo the island takes its place | `KeyboardScreen.swift` |
 | **"…" menu** | in groups: Arrange and pause; extra rows; typing; computer; look (Dynamic Island, app icon) | `KeyboardScreen.swift` |
 | **Pair sheet** | scan the computer's QR code or type its 6-digit code; pick or forget a computer | `PairSheet.swift`, `Scanner.swift`; checks in `pairing.rs`, `pairlink.rs` |
 | **Positions** | a computer for each way you hold the device | `Positions.swift` |

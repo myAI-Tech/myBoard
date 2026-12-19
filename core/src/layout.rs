@@ -122,6 +122,11 @@ pub struct Layout {
     /// The app's menu button, a circle round the camera (its square here), on boards that
     /// want one: the camera's corner is dead glass for keys anyway, so it holds the menu.
     pub menu: Option<Rect>,
+    /// The island: on boards with the menu round the camera, a capsule wrapping the camera
+    /// and reaching out across the glass, like the Dynamic Island. It shows the connection
+    /// at a glance, opens into the controls, and can be dragged anywhere. Set by
+    /// [`crate::arrange::arrange`]; `None` until then.
+    pub island: Option<Rect>,
     /// What fills the free glass (once arranged; see [`crate::tiles`]). The trackpad tiles'
     /// rectangles are also in `trackpad`.
     pub tiles: Vec<PlacedTile>,
@@ -278,6 +283,7 @@ pub fn layout(board: &Board, screen: &Screen, reserved: &[Rect]) -> Layout {
         row_height: placed.row_height,
         stick,
         menu,
+        island: None,
         tiles: Vec::new(),
     }
 }
