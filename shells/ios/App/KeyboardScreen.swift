@@ -221,6 +221,12 @@ struct KeyboardScreen: View {
                 Label("Computer when \(Positions.title(model.position))", systemImage: "rectangle.2.swap")
             }
             .pickerStyle(.menu)
+            Picker(selection: Binding(get: { AppIcons.current }, set: { AppIcons.use($0) })) {
+                ForEach(AppIcons.all, id: \.name) { Text($0.title).tag($0.name) }
+            } label: {
+                Label("App icon", systemImage: "app.badge")
+            }
+            .pickerStyle(.menu)
         } label: {
             face
         }
@@ -334,5 +340,25 @@ private extension View {
         frame(width: max(0, r.width), height: max(0, r.height))
             .rotationEffect(.radians(angle))
             .position(x: r.midX, y: r.midY)
+    }
+}
+
+/// The app icon's colourways (drawn by shells/icon/make-icons.py). The usual one follows
+/// light and dark mode; the others are alternates, one tap in the menu.
+enum AppIcons {
+    /// `name` is the icon set in Assets.xcassets; `nil` is the usual one.
+    static let all: [(name: String?, title: String)] = [
+        (nil, "Usual (light and dark)"),
+        ("AppIcon-Night", "Night: white on dark"),
+        ("AppIcon-Ember", "Ember: navy on orange"),
+        ("AppIcon-Navy", "Navy: orange on navy"),
+        ("AppIcon-Bright", "Bright: white on orange"),
+    ]
+
+    @MainActor static var current: String? { UIApplication.shared.alternateIconName }
+
+    @MainActor static func use(_ name: String?) {
+        guard name != current, UIApplication.shared.supportsAlternateIcons else { return }
+        UIApplication.shared.setAlternateIconName(name)
     }
 }
