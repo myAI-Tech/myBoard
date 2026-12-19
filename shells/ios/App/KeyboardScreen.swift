@@ -28,6 +28,8 @@ struct KeyboardScreen: View {
     @State private var islandOpen = false
     /// How far the island is being dragged right now, before it's put down.
     @State private var islandDrag: CGSize = .zero
+    /// The control centre (ControlCenter.swift) is open.
+    @State private var showControls = false
 
     var body: some View {
         GeometryReader { proxy in
@@ -54,6 +56,10 @@ struct KeyboardScreen: View {
                 }
                 topBar
                 cameraMenu
+                if showControls {
+                    ControlCenter(model: model, showPairing: $showPairing, showBackPad: $showBackPad,
+                                  showIsland: $showIsland, close: closeControls)
+                }
             }
             // Lay out again whenever the screen (size, rotation, hinge) or posture changes.
             .onChange(of: screen, initial: true) { model.update(screen: screen, posture: posture) }
@@ -209,84 +215,22 @@ struct KeyboardScreen: View {
             .accessibilityLabel(trackpad ? "Keys" : "Trackpad")
             .layoutPriority(1)
             if model.picture.menuButton == nil {
-                menu { Image(systemName: "ellipsis").frame(width: 34, height: 30).background(.white.opacity(0.06), in: Capsule()) }
+                Button(action: openControls) {
+                    Image(systemName: "ellipsis").frame(width: 34, height: 30).background(.white.opacity(0.06), in: Capsule())
+                }
+                .accessibilityLabel("Controls")
             }
         }
     }
 
-    /// Everything else, in groups: the board, its extra rows, typing, computers, and the look.
-    private func menu<L: View>(@ViewBuilder label: () -> L) -> some View {
-        let face = label()
-        return Menu { menuItems } label: { face }
-            .menuOrder(.fixed)
+    /// Everything else lives in the control centre (ControlCenter.swift): this opens it.
+    private func openControls() {
+        islandOpen = false
+        withAnimation(.spring(duration: 0.3)) { showControls = true }
     }
 
-    /// The menu's contents: the same from the bar's "…", the camera ring and the island.
-    @ViewBuilder private var menuItems: some View {
-        let paused = model.connection.paused
-        Section {
-            Button { model.arranging = true } label: { Label("Arrange", systemImage: "slider.horizontal.3") }
-            Button { model.connection.paused.toggle() } label: {
-                Label(paused ? "Resume typing" : "Pause typing", systemImage: paused ? "play.fill" : "pause.fill")
-            }
-        }
-        // Rows of buttons on or off: on puts one just above the keys (core/src/tiles.rs,
-        // `with_row`); Arrange moves it elsewhere.
-        Section("Extra rows") {
-            ForEach(buttonRows(), id: \.self) { row in
-                Toggle(isOn: Binding(
-                    get: { hasRow(arrangement: model.arrangement, row: row) },
-                    set: { model.arrange(withRow(arrangement: model.arrangement, row: row, on: $0)) })) {
-                    Label(row.title, systemImage: row.symbol)
-                }
-            }
-        }
-        Section("Typing") {
-            Toggle(isOn: Binding(get: { model.shiftToggles }, set: { model.shiftToggles = $0 })) {
-                Label("Tap Shift for one capital", systemImage: "shift")
-            }
-            Button { showBackPad = true } label: {
-                Label(model.rearTrackpad ? "Back trackpad (on)" : "Back trackpad", systemImage: "hand.point.up.left")
-            }
-            // One hand, held upright: which thumb the arc fans round.
-            Picker(selection: Binding(
-                get: { model.arrangement.leftHand },
-                set: { hand in model.arrange(with: { $0.leftHand = hand }) })) {
-                Text("Camera's side").tag(Bool?.none)
-                Text("Left thumb").tag(Optional(true))
-                Text("Right thumb").tag(Optional(false))
-            } label: {
-                Label("One hand", systemImage: "hand.raised")
-            }
-            .pickerStyle(.menu)
-        }
-        Section("Computer") {
-            Button { showPairing = true } label: { Label("Computers", systemImage: "desktopcomputer") }
-            // Turn the device into this position and it switches to the computer chosen here.
-            Picker(selection: Binding(
-                get: { Positions.computer(for: model.position) },
-                set: { Positions.set($0, for: model.position); model.connection.useDefault($0) })) {
-                Text("Don't switch").tag(String?.none)
-                ForEach(Keychain.computers(), id: \.self) { Text($0).tag(Optional($0)) }
-            } label: {
-                Label("Computer when \(Positions.title(model.position))", systemImage: "rectangle.2.swap")
-            }
-            .pickerStyle(.menu)
-        }
-        Section("Look") {
-            Toggle(isOn: $showIsland) { Label("Dynamic Island and status bar", systemImage: "capsule.portrait") }
-            Picker(selection: Binding(get: { AppIcons.current }, set: { AppIcons.use($0) })) {
-                ForEach(AppIcons.all, id: \.name) { Text($0.title).tag($0.name) }
-            } label: {
-                Label("App icon", systemImage: "app.badge")
-            }
-            .pickerStyle(.menu)
-            if model.picture.island != nil, !model.picture.islandDocked {
-                Button { model.arrange(with: { $0.islandX = nil; $0.islandY = nil }) } label: {
-                    Label("Put the island back by the camera", systemImage: "arrow.uturn.backward")
-                }
-            }
-        }
+    private func closeControls() {
+        withAnimation(.spring(duration: 0.25)) { showControls = false }
     }
 
     /// On the closed Duo: the island round the camera (or the plain ring, on a board without one).
@@ -294,7 +238,7 @@ struct KeyboardScreen: View {
         if let frame = model.picture.island?.rect, !model.arranging {
             island(frame)
         } else if let frame = model.picture.menuButton?.rect, !model.arranging {
-            menu {
+            Button(action: openControls) {
                 Circle().strokeBorder(Color.white.opacity(0.25), lineWidth: 1.5)
                     .background(Circle().fill(.white.opacity(0.06)))
                     // The dots sit in the ring, beside the camera, not under it.
@@ -306,6 +250,7 @@ struct KeyboardScreen: View {
                     .frame(width: frame.width, height: frame.height)
             }
             .buttonStyle(.plain)
+            .accessibilityLabel("Controls")
             .position(x: frame.midX, y: frame.midY)
         }
     }
@@ -314,7 +259,7 @@ struct KeyboardScreen: View {
 
     /// The island (core/src/arrange.rs, `island`): a capsule round the camera, like the Dynamic
     /// Island, with the connection at a glance (its dot, and the computer's number in your
-    /// list). Tap it to open the controls; hold it for the whole menu; drag it anywhere (it
+    /// list). Tap it to open the controls; hold it for the control centre; drag it anywhere (it
     /// stays there, and "Put the island back" returns it to the camera).
     @ViewBuilder private func island(_ frame: CGRect) -> some View {
         let status = model.connection.status
@@ -326,40 +271,39 @@ struct KeyboardScreen: View {
         let clearOfCamera = ring?.width ?? 0
         let capsule = Capsule().fill(.black)
             .overlay(Capsule().strokeBorder(Color(model.look.accent).opacity(islandOpen ? 0.7 : 0.25), lineWidth: 1))
-        Menu { menuItems } label: {
-            capsule
-                .overlay {
-                    HStack(spacing: 6) {
-                        Circle().fill(Color(dot)).frame(width: 9, height: 9)
-                        if let number { Text("\(number)").font(.caption.bold().monospacedDigit()) }
-                        Image(systemName: model.picture.trackpadMode ? "rectangle.and.hand.point.up.left" : "keyboard")
-                            .font(.caption)
-                    }
-                    .foregroundStyle(Color(model.look.legend))
-                    .padding(cameraOnRight ? .trailing : .leading, clearOfCamera)
+        capsule
+            .overlay {
+                HStack(spacing: 6) {
+                    Circle().fill(Color(dot)).frame(width: 9, height: 9)
+                    if let number { Text("\(number)").font(.caption.bold().monospacedDigit()) }
+                    Image(systemName: model.picture.trackpadMode ? "rectangle.and.hand.point.up.left" : "keyboard")
+                        .font(.caption)
                 }
-                .frame(width: frame.width, height: frame.height)
-                .contentShape(Capsule())
-        } primaryAction: {
-            withAnimation(.spring(duration: 0.3)) { islandOpen.toggle() }
-        }
-        .menuOrder(.fixed)
-        .buttonStyle(.plain)
-        .accessibilityLabel("myBoard controls: \(status.text)")
-        .offset(islandDrag)
-        .position(x: frame.midX, y: frame.midY)
-        .simultaneousGesture(
-            DragGesture(minimumDistance: 12)
-                .onChanged { islandDrag = $0.translation }
-                .onEnded { drag in
-                    // Kept as shares of the glass, so it stays put when the screen turns.
-                    let area = model.picture.area.rect
-                    islandDrag = .zero
-                    guard area.width > 0, area.height > 0 else { return }
-                    let x = (frame.midX + drag.translation.width - area.minX) / area.width
-                    let y = (frame.midY + drag.translation.height - area.minY) / area.height
-                    model.arrange(with: { $0.islandX = x; $0.islandY = y })
-                })
+                .foregroundStyle(Color(model.look.legend))
+                .padding(cameraOnRight ? .trailing : .leading, clearOfCamera)
+            }
+            .frame(width: frame.width, height: frame.height)
+            .contentShape(Capsule())
+            .onTapGesture { withAnimation(.spring(duration: 0.3)) { islandOpen.toggle() } }
+            .onLongPressGesture(minimumDuration: 0.4) { openControls() }
+            .sensoryFeedback(.impact(weight: .light), trigger: showControls)
+            .accessibilityAddTraits(.isButton)
+            .accessibilityAction(named: "Controls") { openControls() }
+            .accessibilityLabel("myBoard controls: \(status.text)")
+            .offset(islandDrag)
+            .position(x: frame.midX, y: frame.midY)
+            .simultaneousGesture(
+                DragGesture(minimumDistance: 12)
+                    .onChanged { islandDrag = $0.translation }
+                    .onEnded { drag in
+                        // Kept as shares of the glass, so it stays put when the screen turns.
+                        let area = model.picture.area.rect
+                        islandDrag = .zero
+                        guard area.width > 0, area.height > 0 else { return }
+                        let x = (frame.midX + drag.translation.width - area.minX) / area.width
+                        let y = (frame.midY + drag.translation.height - area.minY) / area.height
+                        model.arrange(with: { $0.islandX = x; $0.islandY = y })
+                    })
         if islandOpen { islandControls(below: frame) }
     }
 
@@ -385,6 +329,8 @@ struct KeyboardScreen: View {
                 Image(systemName: model.connection.paused ? "play.fill" : "pause.fill")
             }
             .accessibilityLabel(model.connection.paused ? "Resume typing" : "Pause typing")
+            Button(action: openControls) { Image(systemName: "ellipsis") }
+                .accessibilityLabel("Controls")
         }
         .buttonStyle(.plain)
         .font(.callout)
@@ -474,7 +420,7 @@ extension Frame {
     var rect: CGRect { CGRect(x: x, y: y, width: width, height: height) }
 }
 
-private extension View {
+extension View {
     /// Sizes a view to `r` and puts it there (the core gives every frame in screen points).
     ///
     /// `position`, not `offset`: a positioned view takes up its whole container, so the board's

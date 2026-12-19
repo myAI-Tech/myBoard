@@ -22,24 +22,25 @@ screen (size, hinge, camera)      ─┘                                        
 | **Board** | the keys from a board file, placed on this screen | `core/src/dsl.rs` (reads the file), `layout.rs` (places keys round the hinge and cameras) | `KeyboardScreen.swift` |
 | **Key** | one key in its well: legend, press state, layer | `face.rs` (what it shows), `input.rs` (what a touch does), `keys.rs` (what it types) | `KeyboardScreen.swift` |
 | **Layers** | Fn, Sym, Shift: the same keys showing other characters while a key is held | `dsl.rs` (`[layer.*]` in the board file), `input.rs` (`layered`) | the key legend dims to `dimmed_layer` when unused |
-| **Shift toggle** | tap Shift for one capital instead of holding it (a setting) | `input.rs` (`Tuning.shift_toggles`, `shift_once`) | menu toggle in `KeyboardScreen.swift` |
+| **Shift toggle** | tap Shift for one capital instead of holding it (a setting) | `input.rs` (`Tuning.shift_toggles`, `shift_once`) | "One capital" in `ControlCenter.swift` |
 | **Arrangement** | your own size, position, split and height for this posture and orientation | `arrange.rs` (`Arrangement`, `arrange`) | `Arrange.swift` |
 | **Modes** | Bridge (one block), Split (halves apart), One hand, Full screen | `arrange.rs` (`Mode`, `with_mode`) | chips in `Arrange.swift` |
 | **Thumb arc** | each half fanned round its thumb | `arrange.rs` (`fan`) | as keys |
-| **Handles** | hold G+H and pull to split or join; hold 1+0 and drag to move up or down | `handles.rs` | live, through the board |
+| **Handles** | hold G+H and pull to split or join; hold 1+0 and drag to move up or down. Each edge follows the thumb on it, and the two keys never type (G, H, 1 and 0 wait a moment for their partner) | `handles.rs`, `input.rs` (`is_handle_key`) | live, through the board |
 | **Pointing stick** | a ring round the camera (or where you drag it) that moves the pointer | `arrange.rs` (`stick`, `stick_at`), `input.rs` | `KeyboardScreen.swift` |
-| **Camera menu** | the ring round the camera, which keys keep clear of; tap for the menu | `arrange.rs` (`beside` the ring) | `cameraMenu` in `KeyboardScreen.swift` |
-| **Island** | on the closed Duo, a capsule round the camera like the Dynamic Island: the connection dot and the computer's number. Tap: the controls (computer, Trackpad/Keys, Arrange, pause). Hold: the whole menu. Drag: anywhere, and it stays; "Put the island back" returns it. Keys keep clear of it by the camera | `arrange.rs` (`island`, `island_at`) | `island` in `KeyboardScreen.swift` |
-| **One-handed arc** | One hand, held upright: the whole board joined and fanned round the holding thumb along the bottom, full width; the camera's side picks the thumb unless you choose one | `arrange.rs` (`one_thumb_arc`, `holding_hand`) | as keys; "One hand" in the menu |
+| **Camera menu** | the ring round the camera, which keys keep clear of; tap for the control centre | `arrange.rs` (`beside` the ring) | `cameraMenu` in `KeyboardScreen.swift` |
+| **Island** | on the closed Duo, a capsule round the camera like the Dynamic Island: the connection dot and the computer's number. Tap: the controls (computer, Trackpad/Keys, Arrange, pause, …). Hold: the control centre. Drag: anywhere, and it stays; "Put the island back" returns it. Keys keep clear of it by the camera | `arrange.rs` (`island`, `island_at`) | `island` in `KeyboardScreen.swift` |
+| **One-handed arc** | One hand, held upright: the whole board joined and fanned round the holding thumb along the bottom, full width; the camera's side picks the thumb unless you choose one | `arrange.rs` (`one_thumb_arc`, `holding_hand`) | as keys; "One hand" in the control centre |
 
 ## The glass round the keys
 
 | component | what it is | decided in | drawn in |
 |---|---|---|---|
 | **Spot** | free glass: Above, Below, Left, Right, Between the halves; kept off the hinge | `tiles.rs` (`spots`, `off_hinge`) | — |
-| **Stack** | up to three pieces in a spot, in order; when space runs out, the last ones drop off first | `tiles.rs` (`Stack`, `cut`) | "First, by the keys" and "Then…" in the Arrange chip menu |
-| **Tile** | what a piece is: Trackpad, Touch Bar (esc, F1 to F12), Media keys (brightness, apps, music, volume), Gesture keys, Empty | `tiles.rs` (`Tile`, `place`) | `KeyboardScreen.swift` |
-| **Extra rows** | Touch Bar, Media keys and Gesture keys switched on or off from the "…" menu; on puts the row just above the keys | `tiles.rs` (`Tiles::with_row`), ffi `with_row` | "Extra rows" in `KeyboardScreen.swift` |
+| **Stack** | up to three pieces in a spot, in order; when space runs out, the last ones drop off first | `tiles.rs` (`Stack`, `cut`) | the pieces' outlines in Arrange: − takes one out, a piece dragged from the palette goes first (`ArrangeSpots` in `Arrange.swift`) |
+| **Tile** | what a piece is: Trackpad, Touch Bar (esc, F1 to F12), Media keys (brightness, apps, music, volume), Screenshot & system (screenshots, recording, emoji, lock, force quit, sent as the Mac's own shortcuts), Gesture keys, Empty | `tiles.rs` (`Tile`, `place`) | `KeyboardScreen.swift` |
+| **Extra rows** | Touch Bar, Media keys, Screenshot & system and Gesture keys switched on or off as round toggles; on puts the row just above the keys | `tiles.rs` (`Tiles::with_row`), ffi `with_row` | "Rows" in `ControlCenter.swift`, and the Arrange palette |
+| **Control centre** | the "…" button, the camera ring and a held island open it: round toggles along the top (typing, trackpad, Arrange, one capital, back pad, status bar), the rows as toggles, then pills for computer, one hand and icon | — (settings only) | `ControlCenter.swift` |
 | **Button grid** | a tile's buttons laid out to fit: a row along a strip, a column or block between halves, biggest buttons first | `tiles.rs` (`grid`, `SMALLEST`) | as keys, with an SF Symbol |
 | **Trackpad area** | etched glass that moves the pointer, scrolls and clicks; space and tile keys become one when held still | `input.rs` | `KeyboardScreen.swift` |
 | **Back trackpad** | the open Duo's outer screen (or a practice pad) as a trackpad from behind | `rearpad.rs`, `gestures.rs` | `BackPad.swift`, `BackCamera.swift` |

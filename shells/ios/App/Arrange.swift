@@ -95,7 +95,7 @@ extension BoardMode {
 }
 
 extension TileKind {
-    static let all: [TileKind] = [.trackpad, .touchBar, .media, .gestures, .empty]
+    static let all: [TileKind] = [.trackpad, .touchBar, .media, .system, .gestures, .empty]
     /// Its name on disk.
     var name: String { "\(self)" }
     /// Its symbol in the menu.
@@ -105,6 +105,7 @@ extension TileKind {
         case .touchBar: "rectangle.topthird.inset.filled"
         case .gestures: "rectangle.3.group"
         case .media: "speaker.wave.2"
+        case .system: "camera.viewfinder"
         case .empty: "square.dashed"
         }
     }
@@ -115,6 +116,7 @@ extension TileKind {
         case .touchBar: "Touch Bar"
         case .gestures: "Gesture keys"
         case .media: "Media keys"
+        case .system: "Screenshot & system"
         case .empty: "Nothing"
         }
     }
@@ -152,7 +154,7 @@ extension Arrangement {
         return with(spot, first: pieces(spot).first, then: then)
     }
 
-    private func with(_ spot: SpotKind, first: TileKind?, then: [TileKind]) -> Arrangement {
+    fileprivate func with(_ spot: SpotKind, first: TileKind?, then: [TileKind]) -> Arrangement {
         var a = self
         switch spot {
         case .above: a.tileAbove = first; a.thenAbove = then
@@ -165,52 +167,132 @@ extension Arrangement {
     }
 }
 
-/// While arranging: a chip on each spot of free glass, to choose what goes there.
+/// While arranging, the free glass is edited like the Mac's widgets: each piece in a spot
+/// shows its outline and a − badge to take it out, and a palette along the bottom holds every
+/// kind of piece. Drag one from the palette onto a spot to put it there, first by the keys;
+/// tap a row in the palette to put it just above the keys.
 struct ArrangeSpots: View {
     let model: KeyboardModel
 
     var body: some View {
+        let tiles = model.picture.tiles
         ZStack(alignment: .topLeading) {
-            // One chip a spot (a deep spot's leftover glass is part of the same spot).
-            let tiles = model.picture.tiles
-            let firsts = tiles.enumerated().filter { e in !tiles[..<e.offset].contains { $0.spot == e.element.spot } }
-                .map(\.element)
-            ForEach(Array(firsts.enumerated()), id: \.offset) { _, t in
-                Menu {
-                    let a = model.arrangement
-                    let (_, then) = a.pieces(t.spot)
-                    Section("First, by the keys") {
-                        ForEach(TileKind.all, id: \.self) { kind in
-                            Button { model.arrange(a.with(t.spot, kind)) } label: {
-                                if kind == t.tile { Label(kind.title, systemImage: "checkmark") } else { Text(kind.title) }
-                            }
-                        }
-                    }
-                    // Then up to two more, further from the keys. The last ones drop off first
-                    // when the screen is small.
-                    ForEach(1..<Arrangement.piecesPerSpot, id: \.self) { i in
-                        if i - 1 <= then.count {
-                            Menu(i - 1 < then.count ? "Then: \(then[i - 1].title)" : "Then…") {
-                                ForEach(TileKind.all.filter { $0 != .empty }, id: \.self) { kind in
-                                    Button(kind.title) { model.arrange(a.with(t.spot, piece: i, kind)) }
-                                }
-                                if i - 1 < then.count {
-                                    Button("Remove", role: .destructive) { model.arrange(a.with(t.spot, piece: i, nil)) }
-                                }
-                            }
-                        }
-                    }
-                } label: {
-                    Label(t.tile.title, systemImage: "square.grid.2x2")
-                        .font(.caption.bold())
-                        .padding(.horizontal, 10).padding(.vertical, 6)
-                        .background(.ultraThinMaterial, in: Capsule())
-                }
-                .fixedSize()
-                .position(x: t.frame.rect.midX, y: t.frame.rect.midY)
+            ForEach(Array(tiles.enumerated()), id: \.offset) { i, t in
+                // Which piece of its spot this is, nearest the keys first.
+                let shown = tiles.filter { $0.spot == t.spot }.map(\.tile)
+                let index = tiles[..<i].filter { $0.spot == t.spot }.count
+                piece(t, index: index, shown: shown)
             }
+            palette
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
+    }
+
+    /// One piece: outlined, named, with a − badge, and a place to drop a new one.
+    private func piece(_ t: TileView, index: Int, shown: [TileKind]) -> some View {
+        let rect = t.frame.rect.insetBy(dx: 4, dy: 4)
+        let shape = RoundedRectangle(cornerRadius: 12)
+        let empty = t.tile == .empty
+        return shape
+            .fill(.white.opacity(empty ? 0.03 : 0.07))
+            .overlay(shape.strokeBorder(Color(model.look.accent).opacity(0.6), style: StrokeStyle(lineWidth: 1, dash: [5, 4])))
+            .overlay {
+                Label(empty ? "Drop a piece here" : t.tile.title, systemImage: t.tile.symbol)
+                    .font(.caption.bold())
+                    .lineLimit(1).minimumScaleFactor(0.6)
+                    .padding(6)
+            }
+            .overlay(alignment: .topLeading) {
+                if !empty {
+                    Button { model.arrange(model.arrangement.removing(index, from: t.spot, shown: shown)) } label: {
+                        Image(systemName: "minus")
+                            .font(.system(size: 12, weight: .bold))
+                            .frame(width: 24, height: 24)
+                            .background(Circle().fill(Color(white: 0.3)))
+                            .overlay(Circle().strokeBorder(.black.opacity(0.4), lineWidth: 1))
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel("Remove \(t.tile.title)")
+                    .offset(x: -8, y: -8)
+                }
+            }
+            .contentShape(shape)
+            .dropDestination(for: String.self) { names, _ in
+                guard let kind = names.first.flatMap(TileKind.named) else { return false }
+                model.arrange(model.arrangement.adding(kind, to: t.spot))
+                return true
+            }
+            .place(rect)
+    }
+
+    /// Every kind of piece, along the bottom: drag one onto a spot, or tap a row.
+    private var palette: some View {
+        let area = model.picture.area.rect
+        let kinds = TileKind.all.filter { $0 != .empty }
+        // As wide as its pieces, or the glass (then it scrolls).
+        let width = min(area.width - 24, CGFloat(kinds.count) * 90 + 14)
+        return ScrollView(.horizontal, showsIndicators: false) {
+            HStack(spacing: 14) {
+                ForEach(kinds, id: \.self) { kind in
+                    let isRow = buttonRows().contains(kind)
+                    let on = isRow && hasRow(arrangement: model.arrangement, row: kind)
+                    VStack(spacing: 4) {
+                        Image(systemName: kind.symbol)
+                            .font(.system(size: 18))
+                            .frame(width: 46, height: 46)
+                            .background(Circle().fill(on ? Color(model.look.accent) : .white.opacity(0.12)))
+                            .foregroundStyle(on ? .black : .white)
+                        Text(kind.title).font(.caption2).lineLimit(1)
+                    }
+                    .frame(width: 76)
+                    .contentShape(Rectangle())
+                    .onTapGesture {
+                        if isRow { model.arrange(withRow(arrangement: model.arrangement, row: kind, on: !on)) }
+                    }
+                    .draggable(kind.name) {
+                        Image(systemName: kind.symbol).font(.title2).padding(12)
+                            .background(.ultraThinMaterial, in: Circle())
+                    }
+                    .accessibilityLabel(kind.title)
+                    .accessibilityValue(isRow ? (on ? "On" : "Off") : "")
+                }
+            }
+            .padding(.horizontal, 14).padding(.vertical, 10)
+        }
+        .frame(width: max(0, width))
+        .background(.ultraThinMaterial, in: Capsule())
+        .overlay(Capsule().strokeBorder(.white.opacity(0.12), lineWidth: 1))
+        .environment(\.colorScheme, .dark)
+        .position(x: area.midX, y: area.maxY - 52)
+    }
+}
+
+extension TileKind {
+    /// The kind with this `name` ("touchBar").
+    static func named(_ name: String) -> TileKind? { all.first { $0.name == name } }
+}
+
+extension Arrangement {
+    /// The spot's pieces as saved, nearest the keys first.
+    func stack(_ spot: SpotKind) -> [TileKind] {
+        let (first, then) = pieces(spot)
+        return (first.map { [$0] } ?? []) + then
+    }
+
+    /// `kind` put first in `spot` (out of anywhere else in it); a full spot loses its last piece.
+    func adding(_ kind: TileKind, to spot: SpotKind) -> Arrangement {
+        let rest = stack(spot).filter { $0 != .empty && $0 != kind }
+        let list = Array(([kind] + rest).prefix(Arrangement.piecesPerSpot))
+        return with(spot, first: list.first, then: Array(list.dropFirst()))
+    }
+
+    /// Piece `index` of `spot` taken out. `shown` is what's on screen there, used when the spot
+    /// has nothing saved (it shows the default). With nothing left, the spot is left empty
+    /// rather than going back to the default trackpad.
+    func removing(_ index: Int, from spot: SpotKind, shown: [TileKind]) -> Arrangement {
+        var list = stack(spot).isEmpty ? shown : stack(spot)
+        if index < list.count { list.remove(at: index) }
+        return with(spot, first: list.first ?? .empty, then: Array(list.dropFirst()))
     }
 }
 
