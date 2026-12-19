@@ -93,9 +93,101 @@ pub fn post(p: Post) {
             use core_graphics::event::ScrollEventUnit;
             CGEvent::new_scroll_event(source, ScrollEventUnit::PIXEL, 2, dy, dx, 0).ok()
         }
+        Post::Special { key, down } => {
+            post_special(key, down);
+            None
+        }
     };
     if let Some(e) = event {
         e.post(CGEventTapLocation::HID);
+    }
+}
+
+// --- Top-row special keys (volume, brightness, music, the app launcher) -----------------------
+//
+// These aren't key codes: a Mac keyboard sends them as AppKit "system defined" events, and
+// CoreGraphics has no call that makes one. So this asks AppKit's `NSEvent` for one through
+// the Objective-C runtime (as a Swift app would write `NSEvent.otherEvent(...)`), takes its
+// CGEvent and posts that, like every other event here.
+
+#[link(name = "AppKit", kind = "framework")]
+unsafe extern "C" {}
+
+#[link(name = "objc")]
+unsafe extern "C" {
+    fn objc_getClass(name: *const c_char) -> *mut c_void;
+    fn sel_registerName(name: *const c_char) -> *mut c_void;
+    fn objc_msgSend();
+    fn objc_autoreleasePoolPush() -> *mut c_void;
+    fn objc_autoreleasePoolPop(pool: *mut c_void);
+}
+
+#[link(name = "CoreGraphics", kind = "framework")]
+unsafe extern "C" {
+    fn CGEventPost(tap: u32, event: *mut c_void);
+}
+
+/// `NSPoint`, as the runtime passes it.
+#[repr(C)]
+struct NsPoint {
+    x: f64,
+    y: f64,
+}
+
+/// `+[NSEvent otherEventWithType:location:modifierFlags:timestamp:windowNumber:context:subtype:data1:data2:]`
+type MakeEvent = unsafe extern "C" fn(
+    *mut c_void,
+    *mut c_void,
+    u64,
+    NsPoint,
+    u64,
+    f64,
+    i64,
+    *mut c_void,
+    i16,
+    i64,
+    i64,
+) -> *mut c_void;
+/// `-[NSEvent CGEvent]`
+type GetCgEvent = unsafe extern "C" fn(*mut c_void, *mut c_void) -> *mut c_void;
+
+/// Presses (`down`) or lets go of a top-row special key, by its `NX_KEYTYPE_…` number.
+fn post_special(key: i64, down: bool) {
+    const SYSTEM_DEFINED: u64 = 14; // NSEventTypeSystemDefined
+    const AUX_CONTROL_BUTTONS: i16 = 8; // the subtype for media and brightness keys
+    const HID_TAP: u32 = 0; // kCGHIDEventTap
+    let state: i64 = if down { 0xA } else { 0xB };
+    let flags: u64 = if down { 0xA00 } else { 0xB00 };
+    let data1 = (key << 16) | (state << 8);
+    unsafe {
+        let send = objc_msgSend as unsafe extern "C" fn();
+        let make: MakeEvent = std::mem::transmute(send);
+        let get_cg: GetCgEvent = std::mem::transmute(send);
+        let pool = objc_autoreleasePoolPush();
+        let class = objc_getClass(c"NSEvent".as_ptr());
+        let make_sel = sel_registerName(
+            c"otherEventWithType:location:modifierFlags:timestamp:windowNumber:context:subtype:data1:data2:".as_ptr(),
+        );
+        let event = make(
+            class,
+            make_sel,
+            SYSTEM_DEFINED,
+            NsPoint { x: 0.0, y: 0.0 },
+            flags,
+            0.0,
+            0,
+            std::ptr::null_mut(),
+            AUX_CONTROL_BUTTONS,
+            data1,
+            -1,
+        );
+        if !event.is_null() {
+            let cg = get_cg(event, sel_registerName(c"CGEvent".as_ptr()));
+            if !cg.is_null() {
+                CGEventPost(HID_TAP, cg);
+            }
+        }
+        objc_autoreleasePoolPop(pool);
     }
 }
 

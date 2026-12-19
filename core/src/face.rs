@@ -63,7 +63,9 @@ mod tests {
         let l = layers();
         assert_eq!(legend(KeyId::Digit1, None, false, &l), "1");
         assert_eq!(legend(KeyId::Digit1, None, true, &l), "!");
-        assert_eq!(legend(KeyId::Slash, None, true, &l), "?");
+        assert_eq!(legend(KeyId::Minus, None, true, &l), "_");
+        // Slash's Shift is the board's own: backslash, so both slashes share one key.
+        assert_eq!(legend(KeyId::Slash, None, true, &l), "\\");
     }
 
     #[test]

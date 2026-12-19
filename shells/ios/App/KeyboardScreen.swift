@@ -209,39 +209,58 @@ struct KeyboardScreen: View {
         }
     }
 
-    /// Everything else: pause, arrange, the back trackpad, computers.
+    /// Everything else, in groups: the board, its extra rows, typing, computers, and the look.
     private func menu<L: View>(@ViewBuilder label: () -> L) -> some View {
         let paused = model.connection.paused
         let face = label()
         return Menu {
-            Button { model.arranging = true } label: { Label("Arrange", systemImage: "slider.horizontal.3") }
-            Button { model.connection.paused.toggle() } label: {
-                Label(paused ? "Resume typing" : "Pause typing", systemImage: paused ? "play.fill" : "pause.fill")
+            Section {
+                Button { model.arranging = true } label: { Label("Arrange", systemImage: "slider.horizontal.3") }
+                Button { model.connection.paused.toggle() } label: {
+                    Label(paused ? "Resume typing" : "Pause typing", systemImage: paused ? "play.fill" : "pause.fill")
+                }
             }
-            Button { showBackPad = true } label: {
-                Label(model.rearTrackpad ? "Back trackpad (on)" : "Back trackpad", systemImage: "hand.point.up.left")
+            // Rows of buttons on or off: on puts one just above the keys (core/src/tiles.rs,
+            // `with_row`); Arrange moves it elsewhere.
+            Section("Extra rows") {
+                ForEach(buttonRows(), id: \.self) { row in
+                    Toggle(isOn: Binding(
+                        get: { hasRow(arrangement: model.arrangement, row: row) },
+                        set: { model.arrange(withRow(arrangement: model.arrangement, row: row, on: $0)) })) {
+                        Label(row.title, systemImage: row.symbol)
+                    }
+                }
             }
-            Button { showPairing = true } label: { Label("Computers", systemImage: "desktopcomputer") }
-            // Turn the device into this position and it switches to the computer chosen here.
-            Picker(selection: Binding(
-                get: { Positions.computer(for: model.position) },
-                set: { Positions.set($0, for: model.position); model.connection.useDefault($0) })) {
-                Text("Don't switch").tag(String?.none)
-                ForEach(Keychain.computers(), id: \.self) { Text($0).tag(Optional($0)) }
-            } label: {
-                Label("Computer when \(Positions.title(model.position))", systemImage: "rectangle.2.swap")
+            Section("Typing") {
+                Toggle(isOn: Binding(get: { model.shiftToggles }, set: { model.shiftToggles = $0 })) {
+                    Label("Tap Shift for one capital", systemImage: "shift")
+                }
+                Button { showBackPad = true } label: {
+                    Label(model.rearTrackpad ? "Back trackpad (on)" : "Back trackpad", systemImage: "hand.point.up.left")
+                }
             }
-            .pickerStyle(.menu)
-            Toggle(isOn: Binding(get: { model.shiftToggles }, set: { model.shiftToggles = $0 })) {
-                Label("Tap Shift for one capital", systemImage: "shift")
+            Section("Computer") {
+                Button { showPairing = true } label: { Label("Computers", systemImage: "desktopcomputer") }
+                // Turn the device into this position and it switches to the computer chosen here.
+                Picker(selection: Binding(
+                    get: { Positions.computer(for: model.position) },
+                    set: { Positions.set($0, for: model.position); model.connection.useDefault($0) })) {
+                    Text("Don't switch").tag(String?.none)
+                    ForEach(Keychain.computers(), id: \.self) { Text($0).tag(Optional($0)) }
+                } label: {
+                    Label("Computer when \(Positions.title(model.position))", systemImage: "rectangle.2.swap")
+                }
+                .pickerStyle(.menu)
             }
-            Toggle(isOn: $showIsland) { Label("Dynamic Island and status bar", systemImage: "capsule.portrait") }
-            Picker(selection: Binding(get: { AppIcons.current }, set: { AppIcons.use($0) })) {
-                ForEach(AppIcons.all, id: \.name) { Text($0.title).tag($0.name) }
-            } label: {
-                Label("App icon", systemImage: "app.badge")
+            Section("Look") {
+                Toggle(isOn: $showIsland) { Label("Dynamic Island and status bar", systemImage: "capsule.portrait") }
+                Picker(selection: Binding(get: { AppIcons.current }, set: { AppIcons.use($0) })) {
+                    ForEach(AppIcons.all, id: \.name) { Text($0.title).tag($0.name) }
+                } label: {
+                    Label("App icon", systemImage: "app.badge")
+                }
+                .pickerStyle(.menu)
             }
-            .pickerStyle(.menu)
         } label: {
             face
         }

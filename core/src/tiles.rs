@@ -9,6 +9,7 @@
 //! | Touch Bar   | Esc and F1 to F12 in a row, like the strip above a laptop's keys      |
 //! | Gestures    | buttons for the computer's own gestures: Mission Control, App Exposé, |
 //! |             | the desktop either side, Spotlight, switch app                        |
+//! | Media       | a laptop's top row: brightness, the app launcher, music, volume       |
 //! | Empty       | plain glass                                                           |
 //!
 //! A tile is laid out into **buttons**, each with an [`Action`]: a key, a key with modifiers,
@@ -21,7 +22,7 @@ use crate::dsl::Side;
 use crate::geometry::Rect;
 use crate::keys::{KeyId, Modifiers};
 use crate::layout::PlacedKey;
-use crate::protocol::Direction;
+use crate::protocol::{Direction, MediaKey};
 
 /// Where on the free glass a tile can go.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
@@ -33,6 +34,10 @@ pub enum Spot {
     Between,
 }
 
+impl Spot {
+    pub const ALL: [Spot; 5] = [Spot::Above, Spot::Below, Spot::Left, Spot::Right, Spot::Between];
+}
+
 /// What a spot holds.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum Tile {
@@ -40,11 +45,15 @@ pub enum Tile {
     Trackpad,
     TouchBar,
     Gestures,
+    Media,
 }
 
 impl Tile {
     /// Every tile, in the order Arrange offers them.
-    pub const ALL: [Tile; 4] = [Tile::Trackpad, Tile::TouchBar, Tile::Gestures, Tile::Empty];
+    pub const ALL: [Tile; 5] = [Tile::Trackpad, Tile::TouchBar, Tile::Media, Tile::Gestures, Tile::Empty];
+
+    /// The tiles that are rows of buttons, which the menu turns on and off as "rows".
+    pub const ROWS: [Tile; 3] = [Tile::TouchBar, Tile::Media, Tile::Gestures];
 
     /// Part of the Pro unlock. None of these yet; macros and machine info will be.
     pub fn is_pro(self) -> bool {
@@ -105,6 +114,32 @@ impl Tiles {
         stack[0] = t;
         self.with_stack(s, stack)
     }
+
+    /// Whether `t` is anywhere.
+    pub fn has(&self, t: Tile) -> bool {
+        Spot::ALL.iter().any(|&s| self.stack(s).contains(&Some(t)))
+    }
+
+    /// The same with the row `t` turned on or off, as the menu's toggles do. On puts it above
+    /// the keys, nearest them (if it isn't anywhere yet; a full stack loses its last piece).
+    /// Off takes it out of every spot, and the pieces after it move up.
+    pub fn with_row(self, t: Tile, on: bool) -> Tiles {
+        if on == self.has(t) {
+            return self;
+        }
+        let rebuilt = |s: Spot, first: Option<Tile>| {
+            let kept = self.stack(s).into_iter().flatten().filter(|&p| p != t);
+            let mut stack: Stack = [None; STACK];
+            for (slot, piece) in stack.iter_mut().zip(first.into_iter().chain(kept)) {
+                *slot = Some(piece);
+            }
+            stack
+        };
+        Spot::ALL.iter().fold(self, |tiles, &s| {
+            let first = if on && s == Spot::Above { Some(t) } else { None };
+            tiles.with_stack(s, rebuilt(s, first))
+        })
+    }
 }
 
 /// What a tile's button does.
@@ -116,6 +151,8 @@ pub enum Action {
     Chord(KeyId, Modifiers),
     /// A three-finger swipe: the host does its own gesture (Mission Control for up).
     Swipe(Direction),
+    /// A media key: volume, brightness, music, the app launcher.
+    Media(MediaKey),
 }
 
 /// One button on a tile.
@@ -194,7 +231,7 @@ pub fn place(
                 let last = i + 1 == pieces.len();
                 // How deep this piece is, along the way the spot stacks (away from the keys).
                 let depth = match tile {
-                    Tile::TouchBar | Tile::Gestures => match spot {
+                    Tile::TouchBar | Tile::Gestures | Tile::Media => match spot {
                         // Between the halves, the buttons' own block (2 x 3 gesture keys).
                         Spot::Between => match grid(count(tile), r, pitch) {
                             Some(g) => g.block(pitch * END).height,
@@ -270,6 +307,7 @@ fn count(tile: Tile) -> usize {
         Tile::Empty | Tile::Trackpad => 0,
         Tile::TouchBar => TOUCH_BAR.len(),
         Tile::Gestures => GESTURES.len(),
+        Tile::Media => MediaKey::ALL.len(),
     }
 }
 
@@ -315,6 +353,9 @@ fn buttons(tile: Tile, rect: Rect, pitch: f64) -> Vec<Button> {
         Tile::Empty | Tile::Trackpad => return Vec::new(),
         Tile::TouchBar => TOUCH_BAR.iter().map(|&(k, word)| (word, None, Action::Key(k))).collect(),
         Tile::Gestures => GESTURES.iter().map(|&(w, s, a)| (w, Some(s), a)).collect(),
+        Tile::Media => {
+            MediaKey::ALL.iter().map(|&k| (media_word(k), Some(media_symbol(k)), Action::Media(k))).collect()
+        }
     };
     let Some(g) = grid(all.len(), rect, pitch) else { return Vec::new() };
     all.iter()
@@ -326,6 +367,36 @@ fn buttons(tile: Tile, rect: Rect, pitch: f64) -> Vec<Button> {
             Button { rect, label, symbol, action }
         })
         .collect()
+}
+
+/// A media key's word on its cap.
+fn media_word(k: MediaKey) -> &'static str {
+    match k {
+        MediaKey::BrightnessDown => "dim",
+        MediaKey::BrightnessUp => "bright",
+        MediaKey::Apps => "apps",
+        MediaKey::Previous => "back",
+        MediaKey::PlayPause => "play",
+        MediaKey::Next => "next",
+        MediaKey::Mute => "mute",
+        MediaKey::VolumeDown => "quieter",
+        MediaKey::VolumeUp => "louder",
+    }
+}
+
+/// The SF Symbol a Mac's own top row shows for it.
+fn media_symbol(k: MediaKey) -> &'static str {
+    match k {
+        MediaKey::BrightnessDown => "sun.min",
+        MediaKey::BrightnessUp => "sun.max",
+        MediaKey::Apps => "square.grid.3x3",
+        MediaKey::Previous => "backward.fill",
+        MediaKey::PlayPause => "playpause.fill",
+        MediaKey::Next => "forward.fill",
+        MediaKey::Mute => "speaker.slash.fill",
+        MediaKey::VolumeDown => "speaker.wave.1.fill",
+        MediaKey::VolumeUp => "speaker.wave.3.fill",
+    }
 }
 
 /// Buttons are never smaller than this share of a key either way.
@@ -482,6 +553,32 @@ mod tests {
         let placed = place(&short, &chosen, Tile::Empty, 50.0, None);
         assert_eq!(placed[0].tile, Tile::Gestures);
         assert!(placed.iter().all(|t| t.tile != Tile::TouchBar));
+    }
+
+    #[test]
+    fn a_row_toggles_on_above_the_keys_and_off_from_anywhere() {
+        let t = Tiles::default().with(Spot::Below, Some(Tile::Gestures));
+        let on = t.with_row(Tile::Media, true);
+        assert_eq!(on.above, [Some(Tile::Media), None, None], "nearest the keys, above");
+        assert_eq!(on.with_row(Tile::Media, true), on, "on twice is on");
+        // Off takes it out wherever it is, and what followed it moves up.
+        let stacked =
+            Tiles::default().with_stack(Spot::Above, [Some(Tile::TouchBar), Some(Tile::Media), Some(Tile::Trackpad)]);
+        assert_eq!(stacked.with_row(Tile::TouchBar, false).above, [Some(Tile::Media), Some(Tile::Trackpad), None]);
+        assert_eq!(on.with_row(Tile::Gestures, false).below, [None, None, None]);
+        assert!(!on.with_row(Tile::Gestures, false).has(Tile::Gestures));
+        // A full stack loses its last piece to make room.
+        let full = stacked.with_row(Tile::Gestures, true);
+        assert_eq!(full.above, [Some(Tile::Gestures), Some(Tile::TouchBar), Some(Tile::Media)]);
+    }
+
+    #[test]
+    fn the_media_row_holds_a_laptops_top_row() {
+        let rect = Rect::new(0.0, 0.0, 900.0, 60.0);
+        let placed =
+            place(&[(Spot::Above, rect)], &Tiles::default().with_row(Tile::Media, true), Tile::Trackpad, 50.0, None);
+        let actions: Vec<_> = placed[0].buttons.iter().map(|b| b.action).collect();
+        assert_eq!(actions, MediaKey::ALL.map(Action::Media));
     }
 
     #[test]

@@ -146,9 +146,9 @@ impl Tuning {
 /// What one finger is doing.
 #[derive(Debug, Clone, Copy, PartialEq)]
 enum Finger {
-    /// Holding a key. `sent` is the key actually sent after layers; `add_shift` when the layer
-    /// needs Shift (`?` is Shift + `/`). `start`/`last` spot a two-finger drag on keys.
-    Key { key: KeyId, sent: KeyId, add_shift: bool, down_at: f64, last_repeat: f64, start: Point, last: Point },
+    /// Holding a key. `sent` is the key actually sent after layers; `shift` says what a layer
+    /// does to Shift (`?` is Shift + `/`). `start`/`last` spot a two-finger drag on keys.
+    Key { key: KeyId, sent: KeyId, shift: ShiftRule, down_at: f64, last_repeat: f64, start: Point, last: Point },
     /// On the space bar. It types when it lifts; held still for `hold_to_trackpad` it turns
     /// the keys into a trackpad instead (as holding the space bar does on iPhone).
     Space { down_at: f64, start: Point, last: Point },
@@ -354,8 +354,24 @@ fn button_msg(button: MouseButton, down: bool) -> Output {
     Output::Send(Message::Button { button, down })
 }
 
-fn with_shift(m: Modifiers, add: bool) -> Modifiers {
-    if add { m | Modifiers::SHIFT } else { m }
+/// What a layer does to Shift for the key it sends.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum ShiftRule {
+    /// Shift as the person is holding it (most keys).
+    AsHeld,
+    /// Shift on: the character needs it (Sym's `?` is Shift + `/`).
+    On,
+    /// Shift off: the Shift layer's character doesn't need it (Shift + `/` types `\`, so the
+    /// held Shift mustn't turn it into `|`).
+    Off,
+}
+
+fn with_shift(m: Modifiers, rule: ShiftRule) -> Modifiers {
+    match rule {
+        ShiftRule::AsHeld => m,
+        ShiftRule::On => m | Modifiers::SHIFT,
+        ShiftRule::Off => m.without(Modifiers::SHIFT),
+    }
 }
 
 // The helpers below update the reducer's private copy of the state (see `reduce`).
@@ -373,12 +389,20 @@ impl InputState {
         self.num = layer == Some(LayerName::Num);
     }
 
-    /// The key actually typed through the Num and Sym layers, and whether to add Shift.
-    fn layered(&self, k: KeyId, layers: &Layers) -> (KeyId, bool) {
+    /// The key actually typed through the Num, Sym and Shift layers, and what to do with Shift.
+    fn layered(&self, k: KeyId, layers: &Layers) -> (KeyId, ShiftRule) {
         let through = |name: LayerName| layers.get(&name).and_then(|m| m.get(&k)).and_then(|t| t.key_and_shift());
-        let num = if self.num { through(LayerName::Num) } else { None };
-        let shifted = || if self.modifiers().contains(Modifiers::SHIFT) { through(LayerName::Shift) } else { None };
-        num.or_else(|| if self.sym { through(LayerName::Sym) } else { None }).or_else(shifted).unwrap_or((k, false))
+        // Num and Sym add Shift when their character needs it, and otherwise leave it as held.
+        let add = |(key, shift): (KeyId, bool)| (key, if shift { ShiftRule::On } else { ShiftRule::AsHeld });
+        let num = if self.num { through(LayerName::Num).map(add) } else { None };
+        let sym = || if self.sym { through(LayerName::Sym).map(add) } else { None };
+        // The Shift layer decides Shift exactly: its character replaces the shifted one.
+        let shifted = || {
+            let held = self.modifiers().contains(Modifiers::SHIFT);
+            let exact = |(key, shift): (KeyId, bool)| (key, if shift { ShiftRule::On } else { ShiftRule::Off });
+            if held { through(LayerName::Shift).map(exact) } else { None }
+        };
+        num.or_else(sym).or_else(shifted).unwrap_or((k, ShiftRule::AsHeld))
     }
 
     /// Notes a pointer sample's time (for the finger's speed).
@@ -408,13 +432,13 @@ impl InputState {
             .fingers
             .iter()
             .filter_map(|(&id, f)| match *f {
-                Finger::Key { key, sent, add_shift, down_at, last_repeat, .. }
+                Finger::Key { key, sent, shift, down_at, last_repeat, .. }
                     if !key.is_modifier()
                         && !key.is_layer_toggle()
                         && t - down_at >= tuning.repeat_delay
                         && t - last_repeat >= tuning.repeat_interval =>
                 {
-                    sent.usage().map(|u| (id, u, with_shift(held, add_shift)))
+                    sent.usage().map(|u| (id, u, with_shift(held, shift)))
                 }
                 _ => None,
             })
@@ -482,6 +506,11 @@ impl InputState {
                         self.fingers.insert(id, Finger::Ignored);
                         return vec![Output::Send(Message::Swipe { fingers: 3, direction }), Output::Haptic];
                     }
+                    // One press, now: the host presses and lets go of it.
+                    Action::Media(key) => {
+                        self.fingers.insert(id, Finger::Ignored);
+                        return vec![Output::Send(Message::Media { key }), Output::Haptic];
+                    }
                     Action::Key(k) => (k, Modifiers::NONE),
                     Action::Chord(k, m) => (k, m),
                 };
@@ -512,16 +541,23 @@ impl InputState {
                 } else {
                     self.num = !self.num;
                 }
-                let finger =
-                    Finger::Key { key: k, sent: k, add_shift: false, down_at: t, last_repeat: t, start: p, last: p };
+                let finger = Finger::Key {
+                    key: k,
+                    sent: k,
+                    shift: ShiftRule::AsHeld,
+                    down_at: t,
+                    last_repeat: t,
+                    start: p,
+                    last: p,
+                };
                 self.fingers.insert(id, finger);
                 vec![Output::Haptic]
             }
             Zone::Key(k) => {
-                let (sent, add_shift) = self.layered(k, layers);
-                let finger = Finger::Key { key: k, sent, add_shift, down_at: t, last_repeat: t, start: p, last: p };
+                let (sent, shift) = self.layered(k, layers);
+                let finger = Finger::Key { key: k, sent, shift, down_at: t, last_repeat: t, start: p, last: p };
                 self.fingers.insert(id, finger);
-                let mods = with_shift(self.modifiers(), add_shift);
+                let mods = with_shift(self.modifiers(), shift);
                 sent.usage().map_or_else(Vec::new, |u| vec![key_msg(u, mods, true), Output::Haptic])
             }
             _ => {
@@ -620,8 +656,8 @@ impl InputState {
         let Some(finger) = self.fingers.remove(&id) else { return Vec::new() };
         match finger {
             Finger::Key { key, .. } if key.is_layer_toggle() => Vec::new(),
-            Finger::Key { key, sent, add_shift, down_at, .. } => {
-                let mods = with_shift(self.modifiers(), add_shift);
+            Finger::Key { key, sent, shift, down_at, .. } => {
+                let mods = with_shift(self.modifiers(), shift);
                 if key == KeyId::Shift && t - down_at < self.tuning.tap_time {
                     // A quick tap; two in a row lock (or unlock) caps. As a toggle, one tap
                     // shifts the next key.
@@ -643,8 +679,8 @@ impl InputState {
             }
             // A space bar that didn't turn into the trackpad: type the space now.
             Finger::Space { .. } if !cancelled => {
-                let (sent, add_shift) = self.layered(KeyId::Space, layers);
-                let mods = with_shift(self.modifiers(), add_shift);
+                let (sent, shift) = self.layered(KeyId::Space, layers);
+                let mods = with_shift(self.modifiers(), shift);
                 self.shift_once = false;
                 sent.usage().map_or_else(Vec::new, |u| vec![key_msg(u, mods, true), key_msg(u, mods, false)])
             }
@@ -652,8 +688,8 @@ impl InputState {
             Finger::Pending { zone, .. } => match zone {
                 // A tap that just missed a key types it.
                 Zone::Gap { nearest: Some(k) } if !cancelled && self.mode() == Mode::Keyboard => {
-                    let (sent, add_shift) = self.layered(k, layers);
-                    let mods = with_shift(self.modifiers(), add_shift);
+                    let (sent, shift) = self.layered(k, layers);
+                    let mods = with_shift(self.modifiers(), shift);
                     sent.usage().map_or_else(Vec::new, |u| {
                         vec![key_msg(u, mods, true), key_msg(u, mods, false), Output::Haptic]
                     })
@@ -703,7 +739,7 @@ mod tests {
             (KeyId::W, LayerTarget::Char('2')),
             (KeyId::Tab, LayerTarget::Key(KeyId::Esc)),
         ];
-        let shift = [(KeyId::Period, LayerTarget::Char('?'))];
+        let shift = [(KeyId::Period, LayerTarget::Char('?')), (KeyId::Slash, LayerTarget::Char('\\'))];
         Layers::from([
             (LayerName::Sym, sym.into_iter().collect()),
             (LayerName::Num, num.into_iter().collect()),
@@ -901,6 +937,16 @@ mod tests {
     }
 
     #[test]
+    fn shift_slash_is_a_backslash_so_both_slashes_share_a_key() {
+        let mut s = InputState::default();
+        run(&mut s, touch(1, Began, 0.0, 0.0, 0.0, Zone::Key(KeyId::Shift)));
+        // `\` is its own key (usage 0x31) with Shift let go, or it would be `|`.
+        assert_eq!(run(&mut s, touch(2, Began, 0.0, 0.0, 0.1, Zone::Key(KeyId::Slash))), [key(0x31, NONE, true)]);
+        let mut plain = InputState::default();
+        assert_eq!(run(&mut plain, touch(2, Began, 0.0, 0.0, 0.1, Zone::Key(KeyId::Slash))), [key(0x38, NONE, true)]);
+    }
+
+    #[test]
     fn a_tap_that_just_missed_types_the_nearest_key() {
         let mut s = InputState::default();
         run(&mut s, touch(1, Began, 0.0, 0.0, 0.0, Zone::Gap { nearest: Some(KeyId::G) }));
@@ -1033,6 +1079,12 @@ mod tests {
         assert!(!run(&mut s, touch(4, Phase::Moved, 40.0, 10.0, 3.7, f5)).is_empty(), "moves the pointer");
         let lifted = run(&mut s, touch(4, Phase::Ended, 40.0, 10.0, 3.8, f5));
         assert!(lifted.iter().all(|m| !matches!(m, Message::Key { .. })));
+        let louder = Zone::Tile(Action::Media(crate::protocol::MediaKey::VolumeUp));
+        assert_eq!(
+            run(&mut s, touch(9, Phase::Began, 10.0, 10.0, 4.0, louder)),
+            [Message::Media { key: crate::protocol::MediaKey::VolumeUp }]
+        );
+        assert!(run(&mut s, touch(9, Phase::Ended, 10.0, 10.0, 4.1, louder)).is_empty(), "one press, sent at once");
         let mission = Zone::Tile(Action::Swipe(crate::protocol::Direction::Up));
         assert_eq!(
             run(&mut s, touch(3, Phase::Began, 10.0, 10.0, 2.0, mission)),

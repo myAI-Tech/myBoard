@@ -29,7 +29,7 @@ pub use keyboard::*;
 pub use link::*;
 
 use myboard_core::keys::Modifiers;
-use myboard_core::protocol::{Direction, Message, MouseButton};
+use myboard_core::protocol::{Direction, MediaKey, Message, MouseButton};
 
 uniffi::setup_scaffolding!();
 
@@ -82,6 +82,11 @@ pub enum Event {
         fingers: u8,
         direction: u8,
     },
+    /// One press of a media key: 0 louder, 1 quieter, 2 mute, 3 brighter, 4 dimmer, 5 play or
+    /// pause, 6 next, 7 back, 8 the app launcher (`protocol.rs` `MediaKey`).
+    Media {
+        key: u8,
+    },
 }
 
 impl Event {
@@ -93,6 +98,7 @@ impl Event {
             Message::Button { button, down } => Event::Button { button: button.to_byte(), down },
             Message::Scroll { dx, dy } => Event::Scroll { dx, dy },
             Message::Swipe { fingers, direction } => Event::Swipe { fingers, direction: direction.to_byte() },
+            Message::Media { key } => Event::Media { key: key.to_byte() },
             _ => return None,
         })
     }
@@ -107,6 +113,7 @@ impl Event {
             Event::Swipe { fingers, direction } => {
                 Message::Swipe { fingers, direction: Direction::from_byte(direction)? }
             }
+            Event::Media { key } => Message::Media { key: MediaKey::from_byte(key)? },
         })
     }
 }
@@ -158,12 +165,14 @@ mod tests {
             Event::Button { button: 1, down: false },
             Event::Scroll { dx: 0.0, dy: 3.0 },
             Event::Swipe { fingers: 3, direction: 2 },
+            Event::Media { key: 8 },
         ];
         for e in all {
             assert_eq!(Event::from_message(&e.to_message().unwrap()), Some(e));
         }
         assert_eq!(Event::Key { usage: 4, mods: 0x10, down: true }.to_message(), None);
         assert_eq!(Event::Button { button: 9, down: true }.to_message(), None);
+        assert_eq!(Event::Media { key: 9 }.to_message(), None);
     }
 
     #[test]

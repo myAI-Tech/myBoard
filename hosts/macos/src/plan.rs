@@ -6,7 +6,7 @@
 //! one of them is tested on any computer, Mac or not.
 
 use myboard_core::keys::{self, KeyId, Modifiers};
-use myboard_core::protocol::{Direction, Message, MouseButton};
+use myboard_core::protocol::{Direction, MediaKey, Message, MouseButton};
 
 /// macOS modifier flags (`CGEventFlags`), as numbers.
 pub mod flags {
@@ -42,6 +42,22 @@ fn key_flags(code: u16) -> u64 {
     }
 }
 
+/// The number macOS gives each special key on a Mac keyboard's top row (`NX_KEYTYPE_…` in
+/// IOKit's `ev_keymap.h`). These aren't key codes: they travel as "system defined" events.
+pub fn nx_key(k: MediaKey) -> i64 {
+    match k {
+        MediaKey::VolumeUp => 0,       // NX_KEYTYPE_SOUND_UP
+        MediaKey::VolumeDown => 1,     // NX_KEYTYPE_SOUND_DOWN
+        MediaKey::BrightnessUp => 2,   // NX_KEYTYPE_BRIGHTNESS_UP
+        MediaKey::BrightnessDown => 3, // NX_KEYTYPE_BRIGHTNESS_DOWN
+        MediaKey::Mute => 7,           // NX_KEYTYPE_MUTE
+        MediaKey::Apps => 13,          // NX_KEYTYPE_LAUNCH_PANEL
+        MediaKey::PlayPause => 16,     // NX_KEYTYPE_PLAY
+        MediaKey::Next => 19,          // NX_KEYTYPE_FAST: what a Mac keyboard's ⏭ key sends
+        MediaKey::Previous => 20,      // NX_KEYTYPE_REWIND: and its ⏮ key
+    }
+}
+
 /// Two clicks closer than this (seconds and points) make a double click.
 pub const DOUBLE_CLICK_TIME: f64 = 0.5;
 pub const DOUBLE_CLICK_DISTANCE: f64 = 4.0;
@@ -57,6 +73,8 @@ pub enum Post {
     Click { button: MouseButton, down: bool, x: f64, y: f64, count: i64 },
     /// Scroll by whole points (vertical, horizontal).
     Scroll { dy: i32, dx: i32 },
+    /// A top-row special key down or up: its `NX_KEYTYPE_…` number ([`nx_key`]).
+    Special { key: i64, down: bool },
 }
 
 /// A rectangle of screen space, in the Mac's points (origin top left, like CGEvent).
@@ -146,6 +164,11 @@ pub fn plan(msg: &Message, held: &Held, pointer: (f64, f64), screen: Bounds, now
             ];
             (held.clone(), posts)
         }
+        // Pressed and let go, as the key on a Mac keyboard.
+        Message::Media { key } => {
+            let key = nx_key(key);
+            (held.clone(), vec![Post::Special { key, down: true }, Post::Special { key, down: false }])
+        }
         // Handshake frames, pings and names never get here; nothing to post for them.
         _ => (held.clone(), Vec::new()),
     }
@@ -224,6 +247,17 @@ mod tests {
         assert_eq!(posts[1], Post::Key { code: up, down: true, flags: arrow }, "with the arrow's own Fn flags");
         assert_eq!(posts[2], Post::Key { code: up, down: false, flags: arrow });
         assert_eq!(posts[3], Post::Key { code: code::CONTROL, down: false, flags: 0 });
+    }
+
+    #[test]
+    fn a_media_key_is_pressed_and_let_go_like_the_macs_own() {
+        let (_, posts) = plan(&Message::Media { key: MediaKey::VolumeUp }, &Held::default(), (0.0, 0.0), SCREEN, 0.0);
+        assert_eq!(posts, vec![Post::Special { key: 0, down: true }, Post::Special { key: 0, down: false }]);
+        // Every key has its own number.
+        let mut numbers: Vec<i64> = MediaKey::ALL.iter().map(|&k| nx_key(k)).collect();
+        numbers.sort();
+        numbers.dedup();
+        assert_eq!(numbers.len(), MediaKey::ALL.len());
     }
 
     #[test]

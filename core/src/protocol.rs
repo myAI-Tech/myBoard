@@ -27,6 +27,7 @@
 //! | 0x0A | `Noise`   | a Noise handshake message (1 to 128 bytes)                        |
 //! | 0x0B | `Sealed`  | another whole frame, encrypted, plus a 16-byte tag (1 to 256 bytes) |
 //! | 0x0C | `Swipe`   | fingers u8 (2 to 5), direction u8 (0 left, 1 right, 2 up, 3 down)   |
+//! | 0x0D | `Media`   | key u8: one press of a media key ([`MediaKey`]: volume, brightness, …) |
 //!
 //! ## Versions
 //!
@@ -42,7 +43,7 @@
 //!
 //! Only the handshake travels in the clear: `Hello`, then either pairing (`Pair`, `Confirm`)
 //! or straight to the encrypted channel (`Noise`). After that, every frame is `Sealed`, and
-//! everything you type or point (`Key`, `Pointer`, `Button`, `Scroll`, `Swipe`, `Ping`, and the phone's
+//! everything you type or point (`Key`, `Pointer`, `Button`, `Scroll`, `Swipe`, `Media`, `Ping`, and the phone's
 //! `Name`) travels only inside one. [`Message::travels_sealed`] says which layer a message
 //! belongs to; a host drops any event that arrives in the clear, and [`crate::channel::open`]
 //! refuses handshake frames inside a seal.
@@ -75,6 +76,7 @@ pub mod kind {
     pub const NOISE: u8 = 0x0A;
     pub const SEALED: u8 = 0x0B;
     pub const SWIPE: u8 = 0x0C;
+    pub const MEDIA: u8 = 0x0D;
 }
 
 /// The longest SPAKE2 message a `Pair` frame carries (it is 33 bytes today).
@@ -139,6 +141,54 @@ impl Direction {
     }
 }
 
+/// A key from a laptop's top row that isn't a keyboard key: volume, brightness, music, and
+/// the app launcher. One press each; the host does what its own top row would.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum MediaKey {
+    VolumeUp,
+    VolumeDown,
+    Mute,
+    BrightnessUp,
+    BrightnessDown,
+    PlayPause,
+    Next,
+    Previous,
+    /// The grid of apps (Launchpad, or Apps on newer Macs).
+    Apps,
+}
+
+impl MediaKey {
+    /// Every media key, in the order a laptop's top row has them.
+    pub const ALL: [MediaKey; 9] = [
+        MediaKey::BrightnessDown,
+        MediaKey::BrightnessUp,
+        MediaKey::Apps,
+        MediaKey::Previous,
+        MediaKey::PlayPause,
+        MediaKey::Next,
+        MediaKey::Mute,
+        MediaKey::VolumeDown,
+        MediaKey::VolumeUp,
+    ];
+
+    pub fn to_byte(self) -> u8 {
+        match self {
+            MediaKey::VolumeUp => 0,
+            MediaKey::VolumeDown => 1,
+            MediaKey::Mute => 2,
+            MediaKey::BrightnessUp => 3,
+            MediaKey::BrightnessDown => 4,
+            MediaKey::PlayPause => 5,
+            MediaKey::Next => 6,
+            MediaKey::Previous => 7,
+            MediaKey::Apps => 8,
+        }
+    }
+    pub fn from_byte(b: u8) -> Option<MediaKey> {
+        MediaKey::ALL.into_iter().find(|k| k.to_byte() == b)
+    }
+}
+
 /// The fewest and most fingers a `Swipe` can carry.
 pub const SWIPE_FINGERS: std::ops::RangeInclusive<u8> = 2..=5;
 
@@ -159,6 +209,8 @@ pub enum Message {
     /// each host turns it into its own action (switch desktop, show all windows, ...), because
     /// only the host knows which OS it is.
     Swipe { fingers: u8, direction: Direction },
+    /// One press of a media key (volume, brightness, music, the app launcher).
+    Media { key: MediaKey },
     /// Keeps the link alive; does nothing.
     Ping,
     /// The phone's name, to show on the host ("Connected to ..."). Sent sealed, first.
@@ -183,6 +235,7 @@ impl Message {
             | Message::Button { .. }
             | Message::Scroll { .. }
             | Message::Swipe { .. }
+            | Message::Media { .. }
             | Message::Ping
             | Message::Name { .. } => true,
             Message::Hello { .. }
@@ -243,6 +296,7 @@ fn encode_body(msg: &Message) -> (u8, Vec<u8>) {
         Message::Swipe { fingers, direction } => {
             (kind::SWIPE, vec![(*fingers).clamp(*SWIPE_FINGERS.start(), *SWIPE_FINGERS.end()), direction.to_byte()])
         }
+        Message::Media { key } => (kind::MEDIA, vec![key.to_byte()]),
         Message::Ping => (kind::PING, vec![]),
         Message::Name { name } => (kind::NAME, clip_utf8(name, MAX_NAME).as_bytes().to_vec()),
         // Variable-length bodies are clipped to their limits, so encode never makes a frame
@@ -315,6 +369,10 @@ fn decode_body(k: u8, body: &[u8]) -> Result<Message, DecodeError> {
                 return Err(bad);
             }
             Ok(Message::Swipe { fingers: f, direction: Direction::from_byte(d).ok_or(bad)? })
+        }
+        kind::MEDIA => {
+            let [b]: [u8; 1] = body.try_into().map_err(|_| bad)?;
+            Ok(Message::Media { key: MediaKey::from_byte(b).ok_or(bad)? })
         }
         kind::PING if body.is_empty() => Ok(Message::Ping),
         kind::PING => Err(bad),

@@ -36,7 +36,8 @@ screen (size, hinge, camera)      ─┘                                        
 |---|---|---|---|
 | **Spot** | free glass: Above, Below, Left, Right, Between the halves; kept off the hinge | `tiles.rs` (`spots`, `off_hinge`) | — |
 | **Stack** | up to three pieces in a spot, in order; when space runs out, the last ones drop off first | `tiles.rs` (`Stack`, `cut`) | "First, by the keys" and "Then…" in the Arrange chip menu |
-| **Tile** | what a piece is: Trackpad, Touch Bar (esc, F1 to F12), Gesture keys, Empty | `tiles.rs` (`Tile`, `place`) | `KeyboardScreen.swift` |
+| **Tile** | what a piece is: Trackpad, Touch Bar (esc, F1 to F12), Media keys (brightness, apps, music, volume), Gesture keys, Empty | `tiles.rs` (`Tile`, `place`) | `KeyboardScreen.swift` |
+| **Extra rows** | Touch Bar, Media keys and Gesture keys switched on or off from the "…" menu; on puts the row just above the keys | `tiles.rs` (`Tiles::with_row`), ffi `with_row` | "Extra rows" in `KeyboardScreen.swift` |
 | **Button grid** | a tile's buttons laid out to fit: a row along a strip, a column or block between halves, biggest buttons first | `tiles.rs` (`grid`, `SMALLEST`) | as keys, with an SF Symbol |
 | **Trackpad area** | etched glass that moves the pointer, scrolls and clicks; space and tile keys become one when held still | `input.rs` | `KeyboardScreen.swift` |
 | **Back trackpad** | the open Duo's outer screen (or a practice pad) as a trackpad from behind | `rearpad.rs`, `gestures.rs` | `BackPad.swift`, `BackCamera.swift` |
@@ -46,7 +47,7 @@ screen (size, hinge, camera)      ─┘                                        
 | component | what it is | where |
 |---|---|---|
 | **Top bar** | status dot (connected, waiting, paused), computer name, Arrange, Pair, "…" | `KeyboardScreen.swift` |
-| **"…" menu** | computers, positions, Shift toggle, Dynamic Island, app icon | `KeyboardScreen.swift` |
+| **"…" menu** | in groups: Arrange and pause; extra rows; typing; computer; look (Dynamic Island, app icon) | `KeyboardScreen.swift` |
 | **Pair sheet** | scan the computer's QR code or type its 6-digit code; pick or forget a computer | `PairSheet.swift`, `Scanner.swift`; checks in `pairing.rs`, `pairlink.rs` |
 | **Positions** | a computer for each way you hold the device | `Positions.swift` |
 | **Widgets** | Switcher (pick the computer) and Trackpad (open as a trackpad) | `Widgets/Widgets.swift`, `Shared.swift` |

@@ -164,7 +164,11 @@ built-in boards make it work as on a phone (the key shows it too):
 [layer.shift]
 period = "?"   # not >
 comma = "!"    # not <  (both still on Sym)
+slash = "\\"  # not ?, so both slashes are on one key
 ```
+
+The character replaces the shifted one exactly: if it needs no Shift (backslash), the held
+Shift is let go for that key, so it isn't typed as `|`.
 
 A value of one character is that character; a longer value is a key id. Layers only work on
 boards that have the switch key (`sym`, `num` or `shift`). With `inherits_layers`, a board starts from

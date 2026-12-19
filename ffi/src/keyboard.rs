@@ -193,6 +193,8 @@ pub enum TileKind {
     Trackpad,
     TouchBar,
     Gestures,
+    /// A laptop's top row: brightness, the app launcher, music, volume.
+    Media,
 }
 
 impl From<Tile> for TileKind {
@@ -202,6 +204,7 @@ impl From<Tile> for TileKind {
             Tile::Trackpad => TileKind::Trackpad,
             Tile::TouchBar => TileKind::TouchBar,
             Tile::Gestures => TileKind::Gestures,
+            Tile::Media => TileKind::Media,
         }
     }
 }
@@ -213,6 +216,7 @@ impl From<TileKind> for Tile {
             TileKind::Trackpad => Tile::Trackpad,
             TileKind::TouchBar => Tile::TouchBar,
             TileKind::Gestures => Tile::Gestures,
+            TileKind::Media => Tile::Media,
         }
     }
 }
@@ -332,6 +336,25 @@ impl From<Arrangement> for Arranged {
             },
         }
     }
+}
+
+/// The rows of buttons the menu can turn on and off (Touch Bar, media keys, gesture keys).
+#[uniffi::export]
+pub fn button_rows() -> Vec<TileKind> {
+    Tile::ROWS.iter().map(|&t| t.into()).collect()
+}
+
+/// Whether the row `row` is anywhere in `arrangement`.
+#[uniffi::export]
+pub fn has_row(arrangement: Arrangement, row: TileKind) -> bool {
+    Arranged::from(arrangement).tiles.has(row.into())
+}
+
+/// `arrangement` with the row `row` turned on (above the keys) or off (from everywhere).
+#[uniffi::export]
+pub fn with_row(arrangement: Arrangement, row: TileKind, on: bool) -> Arrangement {
+    let a = Arranged::from(arrangement);
+    Arranged { tiles: a.tiles.with_row(row.into(), on), ..a }.into()
 }
 
 /// A spot's pieces from its first and the ones after it.
@@ -919,6 +942,18 @@ impl Keyboard {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_menu_turns_rows_on_and_off() {
+        let a = Arrangement { tile_below: Some(TileKind::Gestures), ..Arrangement::DESIGNED };
+        let on = with_row(a.clone(), TileKind::Media, true);
+        assert_eq!(on.tile_above, Some(TileKind::Media));
+        assert!(has_row(on.clone(), TileKind::Media) && has_row(on.clone(), TileKind::Gestures));
+        let off = with_row(on, TileKind::Gestures, false);
+        assert_eq!(off.tile_below, None);
+        assert!(!has_row(off, TileKind::Gestures));
+        assert_eq!(button_rows(), [TileKind::TouchBar, TileKind::Media, TileKind::Gestures]);
+    }
 
     fn phone() -> Arc<Keyboard> {
         let k = Keyboard::new(Posture::Slab);

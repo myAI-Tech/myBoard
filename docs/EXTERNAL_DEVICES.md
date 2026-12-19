@@ -75,6 +75,7 @@ added without breaking old devices.
 |---|---|---|
 | **Key** down / up | a USB HID usage (keyboard page 0x07) and the modifiers held (Control, Shift, Option/Alt, Command/GUI) | press or release that usage; USB devices forward it almost unchanged |
 | **Lamps** *(proposed, device to phone)* | Caps Lock and other LEDs the computer turned on | send whenever they change, so the phone's Shift lamp matches |
+| **Media** | one press of a top-row key: volume up, down or mute, brightness up or down, play or pause, next, back, the app launcher | press and release it; over USB, as the matching Consumer Control usage (volume 0xE9 / 0xEA / 0xE2, brightness 0x6F / 0x70, play 0xCD, next 0xB5, back 0xB6, launcher 0x1A2 or ignore) |
 
 **Pointer**
 
