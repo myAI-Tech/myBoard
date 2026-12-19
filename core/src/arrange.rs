@@ -150,7 +150,12 @@ pub fn arrange(l: &Layout, area: Rect, board_has_trackpad: bool, a: &Arrangement
         match bounds(&moved) {
             _ if a.fan == Some(true) => {
                 let fanned = fan(&keys, area, l.hinge.filter(|_| panel_hinge), scale * width, scale * height);
-                if a.join_space == Some(true) && !panel_hinge { joined_space(fanned) } else { fanned }
+                match (a.join_space == Some(true), l.hinge.filter(|_| panel_hinge)) {
+                    (true, None) => joined_space(fanned),
+                    // Across a hinge: no key can sit on it, so each space bar runs up to it.
+                    (true, Some(h)) => space_to_hinge(fanned, h, l.pitch * 0.1),
+                    _ => fanned,
+                }
             }
             Some(b) => shift(
                 &moved,
@@ -301,6 +306,25 @@ fn joined_space(keys: Vec<PlacedKey>) -> Vec<PlacedKey> {
     let height = keys.iter().filter(|k| k.key == KeyId::Space).map(|k| k.rect.height).fold(0.0, f64::max);
     let bar = Rect::new(both.x, both.max_y() - height, both.width, height);
     keys.into_iter().map(|k| if k.key == KeyId::Space { PlacedKey { rect: bar, angle: 0.0, ..k } } else { k }).collect()
+}
+
+/// Each half's space bar flat along the bottom and stretched to the hinge (`gap` short of
+/// it), so the two read as one bar broken only by the fold.
+fn space_to_hinge(keys: Vec<PlacedKey>, hinge: Rect, gap: f64) -> Vec<PlacedKey> {
+    keys.into_iter()
+        .map(|k| {
+            if k.key != KeyId::Space {
+                return k;
+            }
+            let (sin, cos) = k.angle.sin_cos();
+            // The space key's footprint as it stands (turned), then flat to the hinge.
+            let (w, h) = (k.rect.width * cos.abs() + k.rect.height * sin.abs(), k.rect.height);
+            let (x0, x1) = (k.rect.mid_x() - w / 2.0, k.rect.mid_x() + w / 2.0);
+            let (x, right) = if k.side == Side::Left { (x0, hinge.x - gap) } else { (hinge.max_x() + gap, x1) };
+            let bottom = k.rect.mid_y() + (k.rect.width * sin.abs() + h * cos.abs()) / 2.0;
+            PlacedKey { rect: Rect::new(x, bottom - h, (right - x).max(h), h), angle: 0.0, ..k }
+        })
+        .collect()
 }
 
 /// The board's four modes: the quick choices in Arrange, before any fine-tuning.
@@ -626,6 +650,21 @@ mod tests {
             one.trackpad.iter().any(|t| t.max_x() <= hinge.x + 1.0 && t.width > 300.0),
             "the left panel is trackpad"
         );
+    }
+
+    #[test]
+    fn one_space_bar_on_the_open_duo_runs_to_the_hinge_from_both_sides() {
+        let (l, area) = duo_open();
+        let h = l.hinge.unwrap();
+        let a = Arrangement { fan: Some(true), join_space: Some(true), ..Arrangement::default() };
+        let joined = arrange(&l, area, true, &a);
+        let spaces: Vec<_> = joined.keys.iter().filter(|k| k.key == KeyId::Space).collect();
+        assert_eq!(spaces.len(), 2, "one each side: no key on the hinge");
+        for s in spaces {
+            assert!(!s.rect.intersects(&h) && s.angle == 0.0);
+            let near = if s.side == Side::Left { h.x - s.rect.max_x() } else { s.rect.x - h.max_x() };
+            assert!(near < l.pitch * 0.2, "reaches the hinge");
+        }
     }
 
     #[test]
