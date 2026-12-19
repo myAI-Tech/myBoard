@@ -58,9 +58,10 @@ real phone for typing and pointing.
 | `setup.sh` | one-step setup: tools, core, project, open Xcode |
 | `build-core.sh` | builds the Rust core for iOS and writes its Swift API into `Generated/` |
 | `App/MyBoardApp.swift` | the entry point, and a map of the other files |
-| `App/KeyboardScreen.swift` | draws the all-glass board (keys set in wells), the top bar and the pairing sheet button |
+| `App/KeyboardScreen.swift` | draws the all-glass board (keys set in wells), the top bar, the camera ring and the island |
+| `App/ControlCenter.swift` | the control centre: round toggles along the top, the extra rows as toggles, and pills for computer, one hand and app icon |
 | `App/Positions.swift` | A computer for each position: in the "…" menu, pick the computer for how you're holding it now (open, closed, upright, sideways, flipped); turning into that position switches to it |
-| `App/Arrange.swift` | **Arrange** mode: pick Bridge, Split, One hand or Full screen under Shape, then drag to move, pinch to resize, Split / Join, Thumb arc (each half bent round your thumb), Stick (show, hide, or drag the pointing stick anywhere), trackpad areas, and a chip on each spot of free glass to fill it with a trackpad, Touch Bar or gesture keys; saved per posture. Or from the keys: hold G+H and pull apart (wider), hold 1+0 and drag up or down (taller keys). Upright and sideways keep separate arrangements |
+| `App/Arrange.swift` | **Arrange** mode: pick Bridge, Split, One hand or Full screen under Shape, then drag to move, pinch to resize, Split / Join, Thumb arc (each half bent round your thumb), Stick (show, hide, or drag the pointing stick anywhere), trackpad areas, and, like editing the Mac's widgets, each piece of free glass outlined with a − to take it out and a palette along the bottom to drag new pieces (trackpad, Touch Bar, media, screenshot & system, gesture keys) onto a spot; saved per posture. Or from the keys: hold G+H and pull apart (wider), hold 1+0 and drag up or down (taller keys). Upright and sideways keep separate arrangements |
 | `App/TouchSurface.swift` | a multi-touch view that hands every finger to the core |
 | `App/KeyboardModel.swift` | holds the core's `Keyboard`; touch -> core -> events -> connection |
 | `App/Connection.swift` | Bonjour and the socket; hands bytes to the core's `Link` |

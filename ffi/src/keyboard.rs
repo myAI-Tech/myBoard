@@ -205,6 +205,8 @@ pub enum TileKind {
     Gestures,
     /// A laptop's top row: brightness, the app launcher, music, volume.
     Media,
+    /// The computer's own shortcuts: screenshots, screen recording, emoji, lock, force quit.
+    System,
 }
 
 impl From<Tile> for TileKind {
@@ -215,6 +217,7 @@ impl From<Tile> for TileKind {
             Tile::TouchBar => TileKind::TouchBar,
             Tile::Gestures => TileKind::Gestures,
             Tile::Media => TileKind::Media,
+            Tile::System => TileKind::System,
         }
     }
 }
@@ -227,6 +230,7 @@ impl From<TileKind> for Tile {
             TileKind::TouchBar => Tile::TouchBar,
             TileKind::Gestures => Tile::Gestures,
             TileKind::Media => Tile::Media,
+            TileKind::System => Tile::System,
         }
     }
 }
@@ -980,7 +984,7 @@ mod tests {
         let off = with_row(on, TileKind::Gestures, false);
         assert_eq!(off.tile_below, None);
         assert!(!has_row(off, TileKind::Gestures));
-        assert_eq!(button_rows(), [TileKind::TouchBar, TileKind::Media, TileKind::Gestures]);
+        assert_eq!(button_rows(), [TileKind::TouchBar, TileKind::Media, TileKind::System, TileKind::Gestures]);
     }
 
     fn phone() -> Arc<Keyboard> {

@@ -10,6 +10,8 @@
 //! | Gestures    | buttons for the computer's own gestures: Mission Control, App Exposé, |
 //! |             | the desktop either side, Spotlight, switch app                        |
 //! | Media       | a laptop's top row: brightness, the app launcher, music, volume       |
+//! | System      | the computer's own shortcuts: screenshots, screen recording, lock,    |
+//! |             | emoji, force quit                                                     |
 //! | Empty       | plain glass                                                           |
 //!
 //! A tile is laid out into **buttons**, each with an [`Action`]: a key, a key with modifiers,
@@ -46,14 +48,15 @@ pub enum Tile {
     TouchBar,
     Gestures,
     Media,
+    System,
 }
 
 impl Tile {
     /// Every tile, in the order Arrange offers them.
-    pub const ALL: [Tile; 5] = [Tile::Trackpad, Tile::TouchBar, Tile::Media, Tile::Gestures, Tile::Empty];
+    pub const ALL: [Tile; 6] = [Tile::Trackpad, Tile::TouchBar, Tile::Media, Tile::System, Tile::Gestures, Tile::Empty];
 
     /// The tiles that are rows of buttons, which the menu turns on and off as "rows".
-    pub const ROWS: [Tile; 3] = [Tile::TouchBar, Tile::Media, Tile::Gestures];
+    pub const ROWS: [Tile; 4] = [Tile::TouchBar, Tile::Media, Tile::System, Tile::Gestures];
 
     /// Part of the Pro unlock. None of these yet; macros and machine info will be.
     pub fn is_pro(self) -> bool {
@@ -231,7 +234,7 @@ pub fn place(
                 let last = i + 1 == pieces.len();
                 // How deep this piece is, along the way the spot stacks (away from the keys).
                 let depth = match tile {
-                    Tile::TouchBar | Tile::Gestures | Tile::Media => match spot {
+                    Tile::TouchBar | Tile::Gestures | Tile::Media | Tile::System => match spot {
                         // Between the halves, the buttons' own block (2 x 3 gesture keys).
                         Spot::Between => match grid(count(tile), r, pitch) {
                             Some(g) => g.block(pitch * END).height,
@@ -308,6 +311,7 @@ fn count(tile: Tile) -> usize {
         Tile::TouchBar => TOUCH_BAR.len(),
         Tile::Gestures => GESTURES.len(),
         Tile::Media => MediaKey::ALL.len(),
+        Tile::System => SYSTEM.len(),
     }
 }
 
@@ -344,6 +348,21 @@ const GESTURES: [(&str, &str, Action); 6] = [
     ("Apps", "square.on.square", Action::Chord(KeyId::Tab, Modifiers::COMMAND)),
 ];
 
+/// The system buttons: the Mac's own shortcuts, sent as the keys you'd press for them, so
+/// the host needs nothing new. (word, symbol, action)
+const SYSTEM: [(&str, &str, Action); 6] = {
+    const CMD_SHIFT: Modifiers = Modifiers::COMMAND.union(Modifiers::SHIFT);
+    const CTRL_CMD: Modifiers = Modifiers::CONTROL.union(Modifiers::COMMAND);
+    [
+        ("Screen", "camera.viewfinder", Action::Chord(KeyId::Digit3, CMD_SHIFT)),
+        ("Shot", "camera.metering.partial", Action::Chord(KeyId::Digit4, CMD_SHIFT)),
+        ("Record", "record.circle", Action::Chord(KeyId::Digit5, CMD_SHIFT)),
+        ("Emoji", "face.smiling", Action::Chord(KeyId::Space, CTRL_CMD)),
+        ("Lock", "lock", Action::Chord(KeyId::Q, CTRL_CMD)),
+        ("Quit…", "xmark.octagon", Action::Chord(KeyId::Esc, Modifiers::COMMAND.union(Modifiers::OPTION))),
+    ]
+};
+
 /// A tile's buttons in a grid that fits the spot: one row along a wide strip, a column (or
 /// two, or a 2×3 block) in the narrow glass between split halves. Of every way to arrange
 /// them, the one with the biggest buttons wins; if even the best is smaller than
@@ -353,6 +372,7 @@ fn buttons(tile: Tile, rect: Rect, pitch: f64) -> Vec<Button> {
         Tile::Empty | Tile::Trackpad => return Vec::new(),
         Tile::TouchBar => TOUCH_BAR.iter().map(|&(k, word)| (word, None, Action::Key(k))).collect(),
         Tile::Gestures => GESTURES.iter().map(|&(w, s, a)| (w, Some(s), a)).collect(),
+        Tile::System => SYSTEM.iter().map(|&(w, s, a)| (w, Some(s), a)).collect(),
         Tile::Media => {
             MediaKey::ALL.iter().map(|&k| (media_word(k), Some(media_symbol(k)), Action::Media(k))).collect()
         }
@@ -570,6 +590,28 @@ mod tests {
         // A full stack loses its last piece to make room.
         let full = stacked.with_row(Tile::Gestures, true);
         assert_eq!(full.above, [Some(Tile::Gestures), Some(Tile::TouchBar), Some(Tile::Media)]);
+    }
+
+    #[test]
+    fn the_system_row_sends_the_macs_own_shortcuts() {
+        let rect = Rect::new(0.0, 0.0, 900.0, 60.0);
+        let placed =
+            place(&[(Spot::Above, rect)], &Tiles::default().with_row(Tile::System, true), Tile::Trackpad, 50.0, None);
+        let actions: Vec<Action> = placed[0].buttons.iter().map(|b| b.action).collect();
+        let cmd_shift = Modifiers::COMMAND | Modifiers::SHIFT;
+        let ctrl_cmd = Modifiers::CONTROL | Modifiers::COMMAND;
+        assert_eq!(
+            actions,
+            [
+                Action::Chord(KeyId::Digit3, cmd_shift),
+                Action::Chord(KeyId::Digit4, cmd_shift),
+                Action::Chord(KeyId::Digit5, cmd_shift),
+                Action::Chord(KeyId::Space, ctrl_cmd),
+                Action::Chord(KeyId::Q, ctrl_cmd),
+                Action::Chord(KeyId::Esc, Modifiers::COMMAND | Modifiers::OPTION),
+            ],
+            "a whole screenshot, a part, recording, emoji, lock, force quit"
+        );
     }
 
     #[test]
