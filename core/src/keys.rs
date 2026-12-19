@@ -313,6 +313,10 @@ impl Modifiers {
     pub const fn union(self, other: Modifiers) -> Modifiers {
         Modifiers(self.0 | other.0)
     }
+    /// These modifiers with `other` taken away.
+    pub const fn without(self, other: Modifiers) -> Modifiers {
+        Modifiers(self.0 & !other.0)
+    }
 }
 
 /// `a | b` is `a.union(b)`.

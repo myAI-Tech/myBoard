@@ -3,7 +3,7 @@
 //! junk. Pairing and the encrypted channel over the wire are in `link.rs`.
 
 use myboard_core::keys::Modifiers;
-use myboard_core::protocol::{self, DecodeError, Direction, Message, MouseButton};
+use myboard_core::protocol::{self, DecodeError, Direction, MediaKey, Message, MouseButton};
 
 /// Every message and the exact bytes it encodes to.
 fn golden() -> Vec<(Message, Vec<u8>)> {
@@ -33,6 +33,8 @@ fn golden() -> Vec<(Message, Vec<u8>)> {
         (Message::Ping, vec![0x00, 0x01, 0x06]),
         // Three fingers swiped up: len 3, kind 0x0C, fingers 3, direction 2 (up).
         (Message::Swipe { fingers: 3, direction: Direction::Up }, vec![0x00, 0x03, 0x0C, 0x03, 0x02]),
+        // Volume up: len 2, kind 0x0D, key 0.
+        (Message::Media { key: MediaKey::VolumeUp }, vec![0x00, 0x02, 0x0D, 0x00]),
         // Hello v2: len 4, kind 1, "MB", 2.
         (Message::Hello { version: 2 }, vec![0x00, 0x04, 0x01, b'M', b'B', 0x02]),
         // Name "Duo": len 4, kind 7, "Duo".
@@ -45,6 +47,12 @@ fn golden() -> Vec<(Message, Vec<u8>)> {
         (Message::Noise { msg: vec![1, 2] }, vec![0x00, 0x03, 0x0A, 0x01, 0x02]),
         (Message::Sealed { bytes: vec![9; 17] }, [&[0x00, 0x12, 0x0B][..], &[9; 17]].concat()),
     ]
+}
+
+#[test]
+fn an_unknown_media_key_is_refused() {
+    assert_eq!(protocol::decode(&[0x00, 0x02, 0x0D, 0x09]), Err(DecodeError::BadBody(0x0D)));
+    assert_eq!(protocol::decode(&[0x00, 0x03, 0x0D, 0x00, 0x00]), Err(DecodeError::BadBody(0x0D)));
 }
 
 #[test]
@@ -72,7 +80,9 @@ fn every_message_round_trips() {
         Message::Sealed { bytes: vec![0xAB; protocol::MAX_SEALED] },
         Message::Swipe { fingers: 2, direction: Direction::Left },
         Message::Swipe { fingers: 5, direction: Direction::Down },
-    ];
+    ]
+    .into_iter()
+    .chain(MediaKey::ALL.map(|key| Message::Media { key }));
     for msg in golden().into_iter().map(|(m, _)| m).chain(more) {
         assert_eq!(protocol::decode(&protocol::encode(&msg)), Ok(msg.clone()));
     }

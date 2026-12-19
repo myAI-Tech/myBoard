@@ -41,10 +41,12 @@ rows = [
   "space:3 left up/top down/bottom right",
 ]
 
-# With Shift, as on a phone: period types `?` and comma `!` (not `>` and `<`).
+# With Shift, as on a phone: period types `?` and comma `!` (not `>` and `<`), and slash
+# types backslash, so both slashes are on one key.
 [layer.shift]
 comma = "!"
 period = "?"
+slash = "\\"
 
 # While Sym is on, these keys type something else. A character: the core finds the key (and
 # Shift) that types it. Every ASCII symbol the rows above can't reach is here.

@@ -90,15 +90,26 @@ extension BoardMode {
 }
 
 extension TileKind {
-    static let all: [TileKind] = [.trackpad, .touchBar, .gestures, .empty]
+    static let all: [TileKind] = [.trackpad, .touchBar, .media, .gestures, .empty]
     /// Its name on disk.
     var name: String { "\(self)" }
+    /// Its symbol in the menu.
+    var symbol: String {
+        switch self {
+        case .trackpad: "rectangle.and.hand.point.up.left"
+        case .touchBar: "rectangle.topthird.inset.filled"
+        case .gestures: "rectangle.3.group"
+        case .media: "speaker.wave.2"
+        case .empty: "square.dashed"
+        }
+    }
     /// What Arrange calls it.
     var title: String {
         switch self {
         case .trackpad: "Trackpad"
         case .touchBar: "Touch Bar"
         case .gestures: "Gesture keys"
+        case .media: "Media keys"
         case .empty: "Nothing"
         }
     }
