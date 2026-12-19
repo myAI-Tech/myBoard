@@ -53,7 +53,7 @@ built for iOS and its Swift API), `shells/ios/myBoard.xcodeproj` (from `project.
 | `theme` | reads and checks the theme file |
 | `layout` | (board, screen, camera and hinge) -> a rectangle for every key, and the pointing stick ringed round the closed Duo's camera |
 | `arrange` | the person's own arrangement on top: a mode (bridge, split, one hand, full screen), then moved, resized, split or joined, the thumb-arc shape (each half bent round its thumb), trackpad areas in the free glass |
-| `tiles` | the free glass round the keys, in spots (above, below, sides, between): each holds a trackpad, a Touch Bar (esc, F1 to F12), gesture keys (Mission Control, App Exposé, desktops, Spotlight, switch app) or nothing |
+| `tiles` | the free glass round the keys, in spots (above, below, sides, between; never on the hinge): each holds a stack of up to three pieces (trackpad, Touch Bar with esc and F1 to F12, gesture keys, or nothing), the last dropping off first when space runs out; buttons are laid out in the grid that gives the biggest buttons |
 | `handles` | hold G+H (split or wider) or 1+0 (taller or shorter keys) and drag: arranging straight from the keys |
 | `face` | what each key's cap shows right now (layer, Shift) |
 | `reach` | which characters a board can type (every board must type all of ASCII) |
@@ -71,6 +71,9 @@ built for iOS and its Swift API), `shells/ios/myBoard.xcodeproj` (from `project.
 
 | file | read it for |
 |---|---|
+| [`docs/STYLE_GUIDE.md`](docs/STYLE_GUIDE.md) | the look (colours, type, sizes, icon), how it behaves, how we write, and the code rules |
+| [`docs/COMPONENTS.md`](docs/COMPONENTS.md) | every on-screen piece: what it is, where it's decided, where it's drawn, how it fits each screen |
+| [`docs/MYAI_UI.md`](docs/MYAI_UI.md) | how myBoard fits the myAI UI library: shared tokens, what stays native, overflow and motion |
 | [`docs/HOW_IT_STAYS_PRIVATE.md`](docs/HOW_IT_STAYS_PRIVATE.md) | pairing, encryption and the wire format, in plain words |
 | [`docs/PRIVACY.md`](docs/PRIVACY.md) | each privacy promise, the code that keeps it and the test that checks it |
 | [`docs/DSL.md`](docs/DSL.md) | the board and theme file formats |
