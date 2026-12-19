@@ -61,7 +61,9 @@ targets:
       properties:
         CFBundleDisplayName: myBoard
         UILaunchScreen: {}
-        UIStatusBarHidden: true
+        # The status bar stays, so the Dynamic Island keeps showing Live Activities; it can be
+        # hidden from the app's menu (KeyboardScreen.swift).
+        UIStatusBarHidden: false
         UIRequiresFullScreen: true
         # Local network: the prompt the first time the phone looks for your computer, and the
         # Bonjour service it looks for. Without the service listed, browsing finds nothing.
