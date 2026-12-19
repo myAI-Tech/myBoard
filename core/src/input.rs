@@ -148,7 +148,17 @@ impl Tuning {
 enum Finger {
     /// Holding a key. `sent` is the key actually sent after layers; `shift` says what a layer
     /// does to Shift (`?` is Shift + `/`). `start`/`last` spot a two-finger drag on keys.
-    Key { key: KeyId, sent: KeyId, shift: ShiftRule, down_at: f64, last_repeat: f64, start: Point, last: Point },
+    /// `waiting`: a handle key (G, H, 1, 0) not typed yet (see [`is_handle_key`]).
+    Key {
+        key: KeyId,
+        sent: KeyId,
+        shift: ShiftRule,
+        down_at: f64,
+        last_repeat: f64,
+        start: Point,
+        last: Point,
+        waiting: bool,
+    },
     /// On the space bar. It types when it lifts; held still for `hold_to_trackpad` it turns
     /// the keys into a trackpad instead (as holding the space bar does on iPhone).
     Space { down_at: f64, start: Point, last: Point },
@@ -312,9 +322,25 @@ pub fn reduce(state: &InputState, event: &Event, layers: &Layers) -> (InputState
         }
         Event::Tick(t) => s.tick(t),
         Event::Touch { id, phase, at, time, zone } => match phase {
-            Phase::Began => s.begin(id, at, time, zone, layers),
+            // Anything but a handle key going down types the handle keys still waiting first, and
+            // so does any finger lifting (only those that went down before it, for a handle key):
+            // the computer gets the keys in the order they were pressed.
+            Phase::Began => {
+                let handle_key = matches!(zone, Zone::Key(k) if is_handle_key(k));
+                let mut out = if handle_key { Vec::new() } else { s.type_waiting(time, |_, _, _| true) };
+                out.extend(s.begin(id, at, time, zone, layers));
+                out
+            }
             Phase::Moved => s.moved(id, at, time),
-            Phase::Ended => s.end(id, time, false, layers),
+            Phase::Ended => {
+                let mine = match s.fingers.get(&id) {
+                    Some(Finger::Key { waiting: true, down_at, .. }) => Some(*down_at),
+                    _ => None,
+                };
+                let mut out = s.type_waiting(time, |other, _, down_at| other != id && mine.is_none_or(|m| down_at < m));
+                out.extend(s.end(id, time, false, layers));
+                out
+            }
             Phase::Cancelled => s.end(id, time, true, layers),
         },
     };
@@ -345,6 +371,29 @@ pub fn pointer_move(dx: f64, dy: f64, dt: f64, tuning: &Tuning) -> Message {
     let k = tuning.pointer_gain * (1.0 + 2.5 * tuning.acceleration * curve);
     Message::Pointer { dx: (dx * k) as f32, dy: (dy * k) as f32 }
 }
+
+/// The keys that pair up as handles (G+H, 1+0, `crate::handles`). Each waits to be typed,
+/// so a pair held to resize the board types nothing: it goes down when it lifts (a tap), when
+/// any other key goes down (so typing order holds), or when it has been held a while alone
+/// ([`WAIT_MAX`], so a held G still repeats). Two that become handles are never typed.
+pub fn is_handle_key(k: KeyId) -> bool {
+    matches!(k, KeyId::G | KeyId::H | KeyId::Digit1 | KeyId::Digit0)
+}
+
+/// The other key of a handle pair.
+fn partner(k: KeyId) -> Option<KeyId> {
+    match k {
+        KeyId::G => Some(KeyId::H),
+        KeyId::H => Some(KeyId::G),
+        KeyId::Digit1 => Some(KeyId::Digit0),
+        KeyId::Digit0 => Some(KeyId::Digit1),
+        _ => None,
+    }
+}
+
+/// A waiting handle key held this long (seconds) is typed: longer than a pair takes to become
+/// handles (`handles::HOLD`), so only a key held alone gets there.
+const WAIT_MAX: f64 = crate::handles::HOLD * 1.5;
 
 fn key_msg(usage: u16, mods: Modifiers, down: bool) -> Output {
     Output::Send(Message::Key { usage, mods, down })
@@ -424,7 +473,50 @@ impl InputState {
         self.gesture_fingers = self.gesture_fingers.max(self.pointer_count());
     }
 
+    /// Types the waiting handle keys that `which` picks (by key), oldest first: their key-downs
+    /// go out now, and they're held keys like any other from here (repeating from now).
+    /// `which` gets each waiting key's touch id, key and when it went down.
+    fn type_waiting(&mut self, t: f64, which: impl Fn(u32, KeyId, f64) -> bool) -> Vec<Output> {
+        let mut due: Vec<(f64, u32)> = self
+            .fingers
+            .iter()
+            .filter_map(|(&id, f)| match *f {
+                Finger::Key { key, waiting: true, down_at, .. } if which(id, key, down_at) => Some((down_at, id)),
+                _ => None,
+            })
+            .collect();
+        due.sort_by(|a, b| a.0.total_cmp(&b.0));
+        let held = self.modifiers();
+        due.into_iter()
+            .filter_map(|(_, id)| {
+                let Some(Finger::Key { sent, shift, waiting, down_at, last_repeat, .. }) = self.fingers.get_mut(&id)
+                else {
+                    return None;
+                };
+                *waiting = false;
+                (*down_at, *last_repeat) = (t, t);
+                let (sent, shift) = (*sent, *shift);
+                sent.usage().map(|u| key_msg(u, with_shift(held, shift), true))
+            })
+            .collect()
+    }
+
     fn tick(&mut self, t: f64) -> Vec<Output> {
+        // A handle key held alone long enough is typed (and then repeats like any key).
+        let long_waiting: Vec<KeyId> = self
+            .fingers
+            .values()
+            .filter_map(|f| match *f {
+                Finger::Key { key, waiting: true, down_at, .. } if t - down_at >= WAIT_MAX => Some(key),
+                _ => None,
+            })
+            .collect();
+        let mut typed = self.type_waiting(t, |_, k, _| long_waiting.contains(&k));
+        typed.extend(self.tick_held(t));
+        typed
+    }
+
+    fn tick_held(&mut self, t: f64) -> Vec<Output> {
         let tuning = self.tuning;
         let held = self.modifiers();
         // Held keys that are due a repeat.
@@ -432,7 +524,7 @@ impl InputState {
             .fingers
             .iter()
             .filter_map(|(&id, f)| match *f {
-                Finger::Key { key, sent, shift, down_at, last_repeat, .. }
+                Finger::Key { key, sent, shift, down_at, last_repeat, waiting: false, .. }
                     if !key.is_modifier()
                         && !key.is_layer_toggle()
                         && t - down_at >= tuning.repeat_delay
@@ -549,16 +641,26 @@ impl InputState {
                     last_repeat: t,
                     start: p,
                     last: p,
+                    waiting: false,
                 };
                 self.fingers.insert(id, finger);
                 vec![Output::Haptic]
             }
             Zone::Key(k) => {
                 let (sent, shift) = self.layered(k, layers);
-                let finger = Finger::Key { key: k, sent, shift, down_at: t, last_repeat: t, start: p, last: p };
+                // Keys waiting to be typed go down first, so the order holds; a handle key's
+                // partner keeps waiting with it.
+                let mut out = self.type_waiting(t, |_, w, _| Some(w) != partner(k));
+                let waiting = is_handle_key(k) && sent == k;
+                let finger =
+                    Finger::Key { key: k, sent, shift, down_at: t, last_repeat: t, start: p, last: p, waiting };
                 self.fingers.insert(id, finger);
                 let mods = with_shift(self.modifiers(), shift);
-                sent.usage().map_or_else(Vec::new, |u| vec![key_msg(u, mods, true), Output::Haptic])
+                if !waiting {
+                    out.extend(sent.usage().map(|u| key_msg(u, mods, true)));
+                }
+                out.push(Output::Haptic);
+                out
             }
             _ => {
                 self.fingers.insert(id, Finger::Pending { start: p, zone, time: t });
@@ -605,7 +707,7 @@ impl InputState {
                 }
                 vec![self.pointer(p.x - last.x, p.y - last.y)]
             }
-            Finger::Key { key, sent, start, .. } => {
+            Finger::Key { key, sent, start, waiting, .. } => {
                 if let Some(Finger::Key { last, .. }) = self.fingers.get_mut(&id) {
                     *last = p;
                 }
@@ -615,16 +717,21 @@ impl InputState {
                     return Vec::new();
                 }
                 let other = self.fingers.iter().find_map(|(&oid, f)| match *f {
-                    Finger::Key { key, sent, start, last, .. } if oid != id && last.distance(start) > threshold => {
-                        Some((oid, key, sent, start, last))
+                    Finger::Key { key, sent, start, last, waiting, .. }
+                        if oid != id && last.distance(start) > threshold =>
+                    {
+                        Some((oid, key, sent, start, last, waiting))
                     }
                     _ => None,
                 });
-                let Some((oid, other_key, other_sent, other_start, other_last)) = other else { return Vec::new() };
-                let ups = [(key, sent), (other_key, other_sent)]
+                let Some((oid, other_key, other_sent, other_start, other_last, other_waiting)) = other else {
+                    return Vec::new();
+                };
+                // (A key still waiting was never typed, so it has nothing to let go.)
+                let ups = [(key, sent, waiting), (other_key, other_sent, other_waiting)]
                     .into_iter()
-                    .filter(|(k, _)| !k.is_layer_toggle())
-                    .filter_map(|(_, s)| s.usage())
+                    .filter(|(k, _, w)| !k.is_layer_toggle() && !w)
+                    .filter_map(|(_, s, _)| s.usage())
                     .map(|u| key_msg(u, Modifiers::NONE, false))
                     .collect();
                 self.fingers.insert(id, Finger::Pointer { last: p, start, time: t, moved: true });
@@ -656,6 +763,14 @@ impl InputState {
         let Some(finger) = self.fingers.remove(&id) else { return Vec::new() };
         match finger {
             Finger::Key { key, .. } if key.is_layer_toggle() => Vec::new(),
+            // A handle key that never became a handle: typed now, down and up. One that did (its
+            // touch cancelled as the drag began) was never typed.
+            Finger::Key { waiting: true, .. } if cancelled => Vec::new(),
+            Finger::Key { sent, shift, waiting: true, .. } => {
+                let mods = with_shift(self.modifiers(), shift);
+                self.shift_once = false;
+                sent.usage().map_or_else(Vec::new, |u| vec![key_msg(u, mods, true), key_msg(u, mods, false)])
+            }
             Finger::Key { key, sent, shift, down_at, .. } => {
                 let mods = with_shift(self.modifiers(), shift);
                 if key == KeyId::Shift && t - down_at < self.tuning.tap_time {
@@ -944,6 +1059,45 @@ mod tests {
         assert_eq!(run(&mut s, touch(2, Began, 0.0, 0.0, 0.1, Zone::Key(KeyId::Slash))), [key(0x31, NONE, true)]);
         let mut plain = InputState::default();
         assert_eq!(run(&mut plain, touch(2, Began, 0.0, 0.0, 0.1, Zone::Key(KeyId::Slash))), [key(0x38, NONE, true)]);
+    }
+
+    #[test]
+    fn handle_keys_wait_so_a_pair_held_to_resize_types_nothing() {
+        let (g, h, u) = (0x0A, 0x0B, 0x18);
+        let k = |key| Zone::Key(key);
+        // A tap on G types it, down and up, as it lifts.
+        let mut s = InputState::default();
+        assert!(run(&mut s, touch(1, Began, 0.0, 0.0, 0.0, k(KeyId::G))).is_empty());
+        assert_eq!(
+            run(&mut s, touch(1, Ended, 0.0, 0.0, 0.08, k(KeyId::G))),
+            [key(g, NONE, true), key(g, NONE, false)]
+        );
+        // Rolling from G to U keeps the order: G goes down the moment U does.
+        let mut s = InputState::default();
+        run(&mut s, touch(1, Began, 0.0, 0.0, 0.0, k(KeyId::G)));
+        assert_eq!(run(&mut s, touch(2, Began, 0.0, 0.0, 0.05, k(KeyId::U))), [key(g, NONE, true), key(u, NONE, true)]);
+        // "gh", rolled: H waits with G, and both type in order when G lifts first.
+        let mut s = InputState::default();
+        run(&mut s, touch(1, Began, 0.0, 0.0, 0.0, k(KeyId::G)));
+        assert!(run(&mut s, touch(2, Began, 0.0, 0.0, 0.05, k(KeyId::H))).is_empty());
+        let lift_g = run(&mut s, touch(1, Ended, 0.0, 0.0, 0.1, k(KeyId::G)));
+        assert_eq!(lift_g, [key(g, NONE, true), key(g, NONE, false)]);
+        assert_eq!(
+            run(&mut s, touch(2, Ended, 0.0, 0.0, 0.15, k(KeyId::H))),
+            [key(h, NONE, true), key(h, NONE, false)]
+        );
+        // Held together and taken as handles (their touches cancelled): nothing, ever.
+        let mut s = InputState::default();
+        run(&mut s, touch(1, Began, 0.0, 0.0, 0.0, k(KeyId::G)));
+        run(&mut s, touch(2, Began, 0.0, 0.0, 0.02, k(KeyId::H)));
+        assert!(run(&mut s, Event::Tick(0.41)).is_empty());
+        assert!(run(&mut s, touch(1, Cancelled, 0.0, 0.0, 0.41, Zone::Chrome)).is_empty());
+        assert!(run(&mut s, touch(2, Cancelled, 0.0, 0.0, 0.41, Zone::Chrome)).is_empty());
+        // G held alone is typed after a moment, then repeats like any key.
+        let mut s = InputState::default();
+        run(&mut s, touch(1, Began, 0.0, 0.0, 0.0, k(KeyId::G)));
+        assert_eq!(run(&mut s, Event::Tick(0.65)), [key(g, NONE, true)]);
+        assert!(!run(&mut s, Event::Tick(1.2)).is_empty(), "repeats");
     }
 
     #[test]
