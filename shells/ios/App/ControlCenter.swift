@@ -343,6 +343,14 @@ struct ControlCenter: View {
                     }
                 }
             }
+            Text("Swipe typing").font(.headline).padding(.top, 8)
+            Text("Slide across the letters and lift to type a word; a tap still types one letter. Always on in Hex. Words are matched on this phone from a built-in list: nothing is sent or learned.")
+                .font(.caption).foregroundStyle(.secondary)
+            LazyVGrid(columns: grid, alignment: .center, spacing: 14) {
+                RoundToggle(title: "Every style", symbol: "scribble", on: model.swipeTyping, accent: accent) {
+                    model.swipeTyping.toggle()
+                }
+            }
             Text("Quick styles").font(.headline).padding(.top, 8)
             Text("Hold Q to switch to the next of these, in this order. Turn them all off to stop it.")
                 .font(.caption).foregroundStyle(.secondary)
