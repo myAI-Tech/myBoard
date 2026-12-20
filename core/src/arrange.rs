@@ -183,17 +183,18 @@ pub fn arrange(l: &Layout, area: Rect, board_has_trackpad: bool, a: &Arrangement
         }
     };
     let keep_off = island.or(l.menu).map(|m| m.inset(-pitch * 0.2, -pitch * 0.2));
-    // Tiles also keep off the column under a camera at the top: iOS puts the closed Duo's
-    // clock, battery and Wi-Fi there while the status bar shows.
-    let status = l
-        .menu
-        .filter(|ring| ring.y < area.y + ring.height)
-        .map(|ring| Rect::new(ring.x, ring.y, ring.width, ring.height * STATUS_UNDER_CAMERA));
+    // Tiles also keep off the status iOS draws by the closed Duo's camera (clock, battery,
+    // Wi-Fi), on the side towards the middle: under a camera at the top, above one low down.
+    let wide = area.width > area.height;
+    let status = l.menu.filter(|ring| wide || ring.y < area.y + ring.height).map(|ring| status_by(ring, area));
     let tiles_keep_off = match (keep_off, status) {
         (Some(k), Some(s)) => Some(k.union(&s.inset(-pitch * 0.2, -pitch * 0.2))),
         (k, s) => k.or(s),
     };
-    let mut keys = place_keys(area);
+    // Sideways on the closed Duo, the camera's whole column is kept for the controls and a
+    // trackpad running along it (a Right or Left spot), and the keys get the rest.
+    let column = l.menu.filter(|_| wide).map(|ring| camera_column(ring, area, pitch));
+    let mut keys = place_keys(column.map_or(area, |c| beside(area, c)));
     if let Some(k) = keep_off
         && keys.iter().any(|key| key.rect.intersects(&k))
     {
@@ -250,8 +251,26 @@ pub fn arrange(l: &Layout, area: Rect, board_has_trackpad: bool, a: &Arrangement
     }
 }
 
-/// How far down from the camera's ring top the closed Duo's status reaches, in ring heights.
-const STATUS_UNDER_CAMERA: f64 = 3.0;
+/// How far the closed Duo's status reaches from the camera's ring, in ring heights (the ring
+/// included).
+const STATUS_BY_CAMERA: f64 = 3.0;
+
+/// The status beside the camera's `ring`: as wide as the ring, running from it towards the
+/// middle of the glass, up or down.
+fn status_by(ring: Rect, area: Rect) -> Rect {
+    let h = ring.height * STATUS_BY_CAMERA;
+    let y = if ring.mid_y() > area.mid_y() { ring.max_y() - h } else { ring.y };
+    Rect::new(ring.x, y, ring.width, h)
+}
+
+/// Sideways, the column of glass the camera's ring sits in, edge to edge top to bottom:
+/// the ring's width and a little, and never narrower than a key and a bit (room for a
+/// trackpad along it).
+fn camera_column(ring: Rect, area: Rect, pitch: f64) -> Rect {
+    let w = (ring.width + pitch * 0.4).max(pitch * 1.2).min(area.width / 3.0);
+    let x = if ring.mid_x() > area.mid_x() { area.max_x() - w } else { area.x };
+    Rect::new(x, area.y, w, area.height)
+}
 
 /// The island's length, in its own heights: the camera's ring plus room for the connection.
 const ISLAND_LONG: f64 = 2.6;
@@ -260,6 +279,10 @@ const ISLAND_LONG: f64 = 2.6;
 /// middle of the glass (like the Dynamic Island round the iPhone's camera). It keeps the
 /// ring's height and place even where the ring runs off the glass; only its length is kept on.
 fn island(ring: Rect, area: Rect) -> Rect {
+    // Sideways the camera's column is narrow: the island is the ring itself, condensed.
+    if area.width > area.height {
+        return ring;
+    }
     let (w, h) = ((ring.height * ISLAND_LONG).min(area.width), ring.height.min(area.height));
     // (max then min, not clamp: clamp stops the app on a NaN.)
     let x = if ring.mid_x() > area.mid_x() { ring.max_x() - w } else { ring.x };
@@ -885,6 +908,25 @@ mod tests {
         assert!(above.len() == 2, "the gesture row, then the trackpad: {above:?}");
         assert!((above[0].rect.max_x() - above[1].rect.max_x()).abs() < 1e-6, "one right edge");
         assert!(above.iter().all(|t| t.rect.max_x() <= ring.x), "short of the camera's column");
+    }
+
+    #[test]
+    fn sideways_on_the_closed_duo_the_cameras_column_is_a_trackpad_above_its_status() {
+        let lib = Library::builtin();
+        let screen = Screen { size: Size::new(720.0, 540.0), points_per_mm: 6.0, hinge: None };
+        let camera = Rect::new(668.0, 486.0, 40.0, 40.0);
+        let l = layout::layout(lib.board("duo-closed").unwrap(), &screen, &[camera]);
+        let area = Rect::new(0.0, 0.0, 720.0, 540.0);
+        let ring = l.menu.expect("a ring round the camera");
+        let laid = arrange(&l, area, true, &Arrangement::default());
+        // The island is the ring itself, condensed; every key is left of the camera's column.
+        assert_eq!(laid.island, Some(ring));
+        assert!(laid.keys.iter().all(|k| k.rect.max_x() <= ring.x), "keys clear of the column");
+        // Along the column: a trackpad, standing upright, that stops above the status.
+        let pad = laid.tiles.iter().find(|t| t.spot == Spot::Right).expect("a trackpad in the column");
+        assert_eq!(pad.tile, Tile::Trackpad);
+        assert!(pad.rect.height > pad.rect.width * 2.0, "upright: {:?}", pad.rect);
+        assert!(pad.rect.max_y() <= status_by(ring, area).y, "above the status");
     }
 
     #[test]
