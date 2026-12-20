@@ -843,7 +843,11 @@ impl State {
                         BubbleKind::Fingers => BubbleView {
                             frame,
                             fingers: true,
-                            label: self.input.bubble_fingers.to_string(),
+                            // At 1 it drags rather than counting as one finger.
+                            label: match self.input.bubble_fingers {
+                                1 => "drag".to_string(),
+                                n => n.to_string(),
+                            },
                             lit: false,
                         },
                         BubbleKind::Mods(m) => BubbleView {

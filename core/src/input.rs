@@ -649,6 +649,11 @@ impl InputState {
     fn begin(&mut self, id: u32, p: Point, t: f64, zone: Zone, layers: &Layers) -> Vec<Output> {
         // With the Fingers bubble held, any other finger is a swipe of that many fingers.
         if self.fingers_bubble_held() && !matches!(zone, Zone::Bubble(_)) {
+            // At 1, a drag: the click held while the finger moves, let go when it lifts.
+            if self.bubble_fingers <= 1 {
+                self.fingers.insert(id, Finger::ClickButton { button: MouseButton::Left, last: p });
+                return vec![button_msg(MouseButton::Left, true), Output::Haptic];
+            }
             self.fingers.insert(id, Finger::Swiping { start: p, last: p, done: false });
             return Vec::new();
         }
@@ -1300,6 +1305,15 @@ mod tests {
         run(&mut s, touch(3, Began, 100.0, 200.0, 0.6, Zone::Trackpad));
         let left = run(&mut s, touch(3, Moved, 20.0, 205.0, 0.7, Zone::Trackpad));
         assert_eq!(left, [Message::Swipe { fingers: 4, direction: Direction::Left }]);
+        run(&mut s, touch(3, Ended, 20.0, 205.0, 0.8, Zone::Trackpad));
+        // Down to 1, it drags: the click held while the other finger moves, let go as it lifts.
+        s.bubble_fingers = 1;
+        let press = run(&mut s, touch(4, Began, 100.0, 200.0, 1.0, Zone::Key(KeyId::F)));
+        assert_eq!(press, [Message::Button { button: MouseButton::Left, down: true }]);
+        let drag = run(&mut s, touch(4, Moved, 140.0, 200.0, 1.1, Zone::Key(KeyId::F)));
+        assert!(matches!(drag[..], [Message::Pointer { dx, .. }] if dx > 0.0));
+        let lift = run(&mut s, touch(4, Ended, 140.0, 200.0, 1.2, Zone::Key(KeyId::F)));
+        assert_eq!(lift, [Message::Button { button: MouseButton::Left, down: false }]);
     }
 
     #[test]

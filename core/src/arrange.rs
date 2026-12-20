@@ -22,7 +22,7 @@ use crate::bubbles::{self, Bubble, MAX_BUBBLES};
 use crate::dsl::Side;
 use crate::geometry::{Point, Rect};
 use crate::keys::KeyId;
-use crate::layout::{Layout, MIN_TRACKPAD, PlacedKey, Stick};
+use crate::layout::{Layout, MIN_TRACKPAD, PlacedKey, Stick, clear_of_home_edge};
 use crate::tiles::{self, Spot, Tile, Tiles};
 
 /// Glass left beside the keys when they're made as wide as they go, points.
@@ -198,11 +198,15 @@ pub fn arrange(l: &Layout, area: Rect, board_has_trackpad: bool, a: &Arrangement
     // Sideways on the closed Duo, the camera's whole column is kept for the controls and a
     // trackpad running along it (a Right or Left spot), and the keys get the rest.
     let column = l.menu.filter(|_| wide).map(|ring| camera_column(ring, area, pitch));
-    let mut keys = place_keys(column.map_or(area, |c| beside(area, c)));
+    // Keys stay a little above the bottom edge: a touch that starts on that edge is iOS's
+    // (home and the app switcher), so a thumb sliding up from the space bar to move the
+    // pointer would close the app instead.
+    let key_area = clear_of_home_edge(area, area);
+    let mut keys = place_keys(column.map_or(key_area, |c| beside(key_area, c)));
     if let Some(k) = keep_off
         && keys.iter().any(|key| key.rect.intersects(&k))
     {
-        keys = place_keys(beside(area, k));
+        keys = place_keys(beside(key_area, k));
     }
 
     // 4. The free glass: each spot gets its tile (a trackpad by default, if they're on). A spot
@@ -757,7 +761,9 @@ mod tests {
         assert!(halves_gap(&mode(Mode::Bridge)).unwrap() < 1e-6);
         let split = mode(Mode::Split);
         assert!((halves_gap(&split).unwrap() - SPLIT_GAP).abs() < 1e-6);
-        assert!(split.tiles.iter().any(|t| t.spot == Spot::Between));
+        // (Wide enough apart for a trackpad between: on this short screen, two keys.)
+        let wider = Arrangement { mode: Some(Mode::Split), gap: Some(2.0), ..Arrangement::default() };
+        assert!(arrange(&l, area, true, &wider).tiles.iter().any(|t| t.spot == Spot::Between));
         // One hand: on the right half, the left half is trackpad.
         let one = mode(Mode::OneHand);
         assert!(one.board.max_x() > area.mid_x() && one.board.mid_x() > area.mid_x(), "on the right");

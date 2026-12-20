@@ -218,16 +218,29 @@ impl Layout {
     }
 }
 
+/// The glass along the screen's bottom edge kept clear of keys, points. A touch that starts
+/// there is iOS's own swipe (home, the app switcher): a thumb sliding up from a space bar
+/// sitting on that edge, to move the pointer, would close the app instead.
+pub const HOME_EDGE: f64 = 20.0;
+
+/// `area` stopping [`HOME_EDGE`] short of the bottom of `screen` (it may already), and never
+/// less than half itself.
+pub fn clear_of_home_edge(area: Rect, screen: Rect) -> Rect {
+    let bottom = area.max_y().min(screen.max_y() - HOME_EDGE).max(area.y + area.height * 0.5);
+    Rect::new(area.x, area.y, area.width, bottom - area.y)
+}
+
 /// Lays `board` out on `screen`, keeping keys off every rectangle in `reserved` (in screen
 /// points, like a camera cutout the OS reports).
 pub fn layout(board: &Board, screen: &Screen, reserved: &[Rect]) -> Layout {
     let whole = Rect::from_size(screen.size);
 
-    // 1. Usable area: the screen minus edge strips.
+    // 1. Usable area: the screen minus edge strips, and the home edge along the bottom.
     let area = board.reserves.iter().fold(whole, |a, r| match r.area {
         ReserveArea::Edge { edge, size } => cut(a, edge, size),
         ReserveArea::Corner { .. } => a,
     });
+    let area = clear_of_home_edge(area, whole);
 
     // The stick rings the camera the screen reports, or else the board's guess at it.
     let guessed_camera =
