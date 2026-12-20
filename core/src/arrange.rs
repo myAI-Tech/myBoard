@@ -109,8 +109,14 @@ pub fn arrange(l: &Layout, area: Rect, board_has_trackpad: bool, a: &Arrangement
     let a = &with_mode(l, area, a);
     let scale = a.scale.clamp(MIN_SCALE, 1.0);
     let pitch = l.pitch * scale;
-    // One hand, held upright with no hinge: the one-handed arc, round the holding thumb.
-    let arc_hand = (a.mode == Some(Mode::OneHand) && upright(l, area)).then(|| holding_hand(l, a, area));
+    // Held upright with no hinge, an arc is always the one-handed sweep round the holding
+    // thumb, never two split halves (too narrow upright to hold with both thumbs): in One
+    // hand, with the thumb arc on, and by default on the closed Duo (its camera ring, `menu`,
+    // marks it) until a mode or the arc is chosen.
+    let sweep = a.mode == Some(Mode::OneHand)
+        || a.fan == Some(true)
+        || (a.mode.is_none() && a.fan.is_none() && l.menu.is_some());
+    let arc_hand = (sweep && upright(l, area)).then(|| holding_hand(l, a, area));
 
     // The island: round the camera, or where it was dragged. Keys keep off it round the
     // camera; dragged, it floats over whatever is there.
@@ -123,7 +129,8 @@ pub fn arrange(l: &Layout, area: Rect, board_has_trackpad: bool, a: &Arrangement
         //    one hand, where the whole board sits on the right-hand panel).
         let panel_hinge = l.hinge.is_some_and(|h| h.height > h.width) && a.mode != Some(Mode::OneHand);
         let keys = match a.gap {
-            Some(gap) if !panel_hinge => regap(&l.keys, gap.max(0.0) * l.pitch),
+            // (The one-handed sweep is always one block: no gap.)
+            Some(gap) if !panel_hinge && arc_hand.is_none() => regap(&l.keys, gap.max(0.0) * l.pitch),
             _ => l.keys.clone(),
         };
 
@@ -182,6 +189,16 @@ pub fn arrange(l: &Layout, area: Rect, board_has_trackpad: bool, a: &Arrangement
     };
     let docked = island.filter(|_| a.island_at.is_none());
     let keep_off = docked.or(l.menu).map(|m| m.inset(-pitch * 0.2, -pitch * 0.2));
+    // Tiles also keep off the column under a camera at the top: iOS puts the closed Duo's
+    // clock, battery and Wi-Fi there while the status bar shows.
+    let status = l
+        .menu
+        .filter(|ring| ring.y < area.y + ring.height)
+        .map(|ring| Rect::new(ring.x, ring.y, ring.width, ring.height * STATUS_UNDER_CAMERA));
+    let tiles_keep_off = match (keep_off, status) {
+        (Some(k), Some(s)) => Some(k.union(&s.inset(-pitch * 0.2, -pitch * 0.2))),
+        (k, s) => k.or(s),
+    };
     let mut keys = place_keys(area);
     if let Some(k) = keep_off
         && keys.iter().any(|key| key.rect.intersects(&k))
@@ -202,7 +219,7 @@ pub fn arrange(l: &Layout, area: Rect, board_has_trackpad: bool, a: &Arrangement
         })
         .filter(|(spot, r)| *spot != Spot::Between || r.width >= pitch)
         .collect();
-    let tiles = tiles::place(&spots, &a.tiles, default, pitch, keep_off);
+    let tiles = tiles::place(&spots, &a.tiles, default, pitch, tiles_keep_off);
     let trackpad: Vec<Rect> = tiles.iter().filter(|t| t.tile == Tile::Trackpad).map(|t| t.rect).collect();
 
     // 5. The stick: where it was dragged, else round the camera, else in the free glass.
@@ -238,6 +255,9 @@ pub fn arrange(l: &Layout, area: Rect, board_has_trackpad: bool, a: &Arrangement
         ..l.clone()
     }
 }
+
+/// How far down from the camera's ring top the closed Duo's status reaches, in ring heights.
+const STATUS_UNDER_CAMERA: f64 = 3.0;
 
 /// The island's length, in its own heights: the camera's ring plus room for the connection.
 const ISLAND_LONG: f64 = 2.6;
@@ -849,6 +869,34 @@ mod tests {
         let wide = Rect::new(0.0, 0.0, 720.0, 540.0);
         let side = arrange(&l, wide, true, &Arrangement { mode: Some(Mode::OneHand), ..Arrangement::default() });
         assert!(side.keys.iter().all(|k| k.angle == 0.0));
+    }
+
+    #[test]
+    fn upright_on_the_closed_duo_the_arc_is_one_sweep_never_split_halves() {
+        let (l, area) = closed_upright();
+        let one = arrange(&l, area, true, &Arrangement { mode: Some(Mode::OneHand), ..Arrangement::default() });
+        // Untouched, with the thumb arc, even with Split chosen: the same one-handed sweep.
+        let fan = Arrangement { fan: Some(true), ..Arrangement::default() };
+        let split = Arrangement { mode: Some(Mode::Split), fan: Some(true), ..Arrangement::default() };
+        for a in [Arrangement::default(), fan, split] {
+            assert_eq!(arrange(&l, area, true, &a).keys, one.keys, "{a:?}");
+        }
+        // Choosing a flat board still gives a flat board.
+        let bridge = arrange(&l, area, true, &Arrangement { mode: Some(Mode::Bridge), ..Arrangement::default() });
+        assert!(bridge.keys.iter().all(|k| k.angle == 0.0));
+    }
+
+    #[test]
+    fn a_row_and_the_trackpad_beyond_it_line_up_clear_of_the_cameras_status() {
+        let (l, area) = closed_upright();
+        let ring = l.menu.expect("a ring round the camera");
+        let tiles = Tiles::default().with(Spot::Above, Some(Tile::Gestures));
+        let a = Arrangement { mode: Some(Mode::Bridge), tiles, ..Arrangement::default() };
+        let laid = arrange(&l, area, true, &a);
+        let above: Vec<_> = laid.tiles.iter().filter(|t| t.spot == Spot::Above).collect();
+        assert!(above.len() == 2, "the gesture row, then the trackpad: {above:?}");
+        assert!((above[0].rect.max_x() - above[1].rect.max_x()).abs() < 1e-6, "one right edge");
+        assert!(above.iter().all(|t| t.rect.max_x() <= ring.x), "short of the camera's column");
     }
 
     #[test]
