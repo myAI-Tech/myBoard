@@ -208,13 +208,15 @@ pub fn new_bubble(fingers: bool, mods: u8, others: u32) -> BubbleSpec {
     BubbleSpec { fingers, mods, x: at.x, y: at.y }
 }
 
-/// The board's four modes (`arrange.rs` `Mode`).
+/// The board's modes, or styles (`arrange.rs` `Mode`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, uniffi::Enum)]
 pub enum BoardMode {
     Bridge,
     Split,
     OneHand,
     Full,
+    /// Hexagon keys in a honeycomb.
+    Hex,
 }
 
 impl From<BoardMode> for ArrangeMode {
@@ -224,6 +226,7 @@ impl From<BoardMode> for ArrangeMode {
             BoardMode::Split => ArrangeMode::Split,
             BoardMode::OneHand => ArrangeMode::OneHand,
             BoardMode::Full => ArrangeMode::Full,
+            BoardMode::Hex => ArrangeMode::Hex,
         }
     }
 }
@@ -235,6 +238,7 @@ impl From<ArrangeMode> for BoardMode {
             ArrangeMode::Split => BoardMode::Split,
             ArrangeMode::OneHand => BoardMode::OneHand,
             ArrangeMode::Full => BoardMode::Full,
+            ArrangeMode::Hex => BoardMode::Hex,
         }
     }
 }
@@ -586,6 +590,10 @@ pub struct Picture {
     /// Glass the app's own controls keep clear of: the island and the status iOS draws by
     /// the closed Duo's camera. `None` elsewhere.
     pub keep_clear: Option<Frame>,
+    /// Hexagon keys (the Hex style): draw each cap as a hexagon round its frame, its top and
+    /// bottom points reaching a sixth of the frame's height above and below it. A wide key
+    /// (the space bar) is a stretched hexagon, flat along the top and bottom.
+    pub hex: bool,
     /// The glass the keys may be arranged on (the screen below the top bar).
     pub area: Frame,
     /// The app's menu button, a circle round the camera (on the closed Duo); `None`: the menu
@@ -666,7 +674,13 @@ struct State {
     arranged: HashMap<Posture, Arrangement>,
     /// Two keys turned into handles (`handles.rs`), while their fingers are down.
     grab: Option<Grabbed>,
+    /// The styles "Next style" (hold Q) goes round, in order.
+    quick_styles: Vec<BoardMode>,
 }
+
+/// The styles "Next style" goes round until the person picks their own: the one-handed
+/// sweep, the honeycomb, and the plain board.
+const QUICK_STYLES: [BoardMode; 3] = [BoardMode::OneHand, BoardMode::Hex, BoardMode::Bridge];
 
 /// The handles being dragged: where they began, the two touches and where they are now.
 #[derive(Debug, Clone, Copy)]
@@ -715,13 +729,19 @@ impl State {
         let before = Shown::of(&self.input);
         let (next, outputs) = input::reduce(&self.input, &event, &self.board().layers);
         self.input = next;
+        let mut next_style = false;
         let mut reaction = outputs.into_iter().fold(Reaction::default(), |mut r, o| {
             match o {
                 Output::Send(m) => r.send.extend(Event::from_message(&m)),
                 Output::Haptic => r.haptic = true,
+                Output::NextStyle => next_style = true,
             }
             r
         });
+        if next_style && self.next_style() {
+            reaction.arranged = true;
+            reaction.redraw = true;
+        }
         reaction.redraw = Shown::of(&self.input) != before;
         // Thumbs resting off the keys pick the spread slot on the back: tell the rear trackpad.
         let middle = self.middle_x();
@@ -732,6 +752,20 @@ impl State {
             reaction.send.extend(more.send);
         }
         reaction
+    }
+
+    /// Switches this posture's board to the next quick style after the one it's in (the
+    /// first, if it's in none of them), keeping the rest of its arrangement. False if there
+    /// are no quick styles.
+    fn next_style(&mut self) -> bool {
+        let styles = &self.quick_styles;
+        let Some(&first) = styles.first() else { return false };
+        let mut a = self.arranged.get(&self.posture).cloned().unwrap_or(Arrangement::DESIGNED);
+        let at = a.mode.and_then(|m| styles.iter().position(|&s| s == m));
+        a.mode = Some(at.map_or(first, |i| styles[(i + 1) % styles.len()]));
+        self.arranged.insert(self.posture, a);
+        self.relayout();
+        true
     }
 
     /// Runs the rear reducer on one event. A spread becomes a layer switch or a hotkey.
@@ -780,6 +814,7 @@ impl State {
                 stick: None,
                 bubbles: vec![],
                 keep_clear: None,
+                hex: false,
                 area: empty,
                 menu_button: None,
                 island: None,
@@ -877,6 +912,7 @@ impl State {
                 })
                 .collect(),
             keep_clear: l.keep_clear.map(Frame::from),
+            hex: l.hex,
             hinge: l.hinge.map(Frame::from),
             handles: self.grab.is_some(),
             gap: arrange::halves_gap(l),
@@ -993,6 +1029,7 @@ impl Keyboard {
             thumbs: Thumbs::default(),
             arranged: HashMap::new(),
             grab: None,
+            quick_styles: QUICK_STYLES.to_vec(),
         };
         Arc::new(Keyboard { state: Mutex::new(state) })
     }
@@ -1052,6 +1089,16 @@ impl Keyboard {
         s.relayout();
     }
 
+    /// The styles "Next style" (hold Q) goes round, in order. Empty turns it off.
+    pub fn set_quick_styles(&self, styles: Vec<BoardMode>) {
+        self.state.lock().unwrap().quick_styles = styles;
+    }
+
+    /// The styles "Next style" goes round now.
+    pub fn quick_styles(&self) -> Vec<BoardMode> {
+        self.state.lock().unwrap().quick_styles.clone()
+    }
+
     /// How the board for `posture` is arranged now (`None`: as the board file has it). Read
     /// it to save after a reaction says `arranged`.
     pub fn arrangement(&self, posture: Posture) -> Option<Arrangement> {
@@ -1088,7 +1135,8 @@ impl Keyboard {
             send: [grabbed.send, front.send, back.send].concat(),
             haptic: grabbed.haptic || front.haptic || back.haptic,
             redraw: grabbed.redraw || front.redraw || back.redraw,
-            arranged: false,
+            // (A hold key set to Next style switches the board on a tick.)
+            arranged: grabbed.arranged || front.arranged,
         }
     }
 
@@ -1161,14 +1209,14 @@ mod tests {
     fn tapping_a_key_sends_down_then_up_and_redraws_it_pressed() {
         let k = phone();
         let pic = k.picture();
-        let q = pic.caps.iter().find(|c| c.legend == "q").expect("the slab board has q");
-        let (x, y) = centre(&q.frame);
+        let a = pic.caps.iter().find(|c| c.legend == "a").expect("the slab board has a");
+        let (x, y) = centre(&a.frame);
         let down = k.touch(1, TouchPhase::Began, x, y, 0.0);
-        assert_eq!(down.send, vec![Event::Key { usage: 0x14, mods: 0, down: true }]);
+        assert_eq!(down.send, vec![Event::Key { usage: 0x04, mods: 0, down: true }]);
         assert!(down.redraw && down.haptic);
-        assert!(k.picture().caps.iter().any(|c| c.legend == "q" && c.pressed));
+        assert!(k.picture().caps.iter().any(|c| c.legend == "a" && c.pressed));
         let up = k.touch(1, TouchPhase::Ended, x, y, 0.05);
-        assert_eq!(up.send, vec![Event::Key { usage: 0x14, mods: 0, down: false }]);
+        assert_eq!(up.send, vec![Event::Key { usage: 0x04, mods: 0, down: false }]);
     }
 
     #[test]
@@ -1205,6 +1253,35 @@ mod tests {
         let mid = |f: &Frame| (f.x + f.width / 2.0, f.y + f.height / 2.0);
         let (x, _) = mid(&pic.bubbles[0].frame);
         assert!((x - (area.x + ctrl_alt.x * area.width)).abs() < 1.0, "where it was put");
+    }
+
+    #[test]
+    fn holding_q_goes_round_the_quick_styles_and_says_to_save() {
+        let k = phone();
+        // Hold Q (wherever the style just put it) past the hold time, and let go.
+        let hold_q = |t: f64| {
+            let q = k.picture().caps.iter().find(|c| c.legend == "q").map(|c| centre(&c.frame)).unwrap();
+            k.touch(1, TouchPhase::Began, q.0, q.1, t);
+            let r = k.tick(t + 0.5);
+            k.touch(1, TouchPhase::Ended, q.0, q.1, t + 0.6);
+            r
+        };
+        let style = || k.arrangement(Posture::Slab).and_then(|a| a.mode);
+        let r = hold_q(0.0);
+        assert!(r.arranged && r.redraw && r.send.is_empty(), "saved, and nothing goes to the computer");
+        assert_eq!(style(), Some(BoardMode::OneHand));
+        hold_q(2.0);
+        assert_eq!(style(), Some(BoardMode::Hex));
+        assert!(k.picture().hex, "the honeycomb");
+        hold_q(4.0);
+        assert_eq!(style(), Some(BoardMode::Bridge));
+        // Your own list goes round instead; an empty one turns it off.
+        k.set_quick_styles(vec![BoardMode::Hex, BoardMode::Split]);
+        hold_q(6.0);
+        assert_eq!(style(), Some(BoardMode::Hex));
+        k.set_quick_styles(vec![]);
+        assert!(!hold_q(8.0).arranged);
+        assert_eq!(style(), Some(BoardMode::Hex));
     }
 
     #[test]

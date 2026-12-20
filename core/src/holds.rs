@@ -2,7 +2,8 @@
 //!
 //! A tap types the key as always; held still for [`HOLD_ACTION`] seconds, with no other key
 //! going down meanwhile, the key does its hold action instead and types nothing. Sym held
-//! opens the emoji picker; W and O are yours to set (search and a screenshot to start with).
+//! opens the emoji picker; W and O are yours to set (search and a screenshot to start with),
+//! and Q switches to your next keyboard style (the sweep, Hex, ...).
 //! G+H and 1+0 are listed too: held together they're the handles that move and size the board
 //! (`crate::handles`).
 //!
@@ -13,7 +14,7 @@
 //! |---------|-------------------------------------------|
 //! | Handle  | grey: G+H and 1+0, the resize handles      |
 //! | System  | yellow: the computer's own (Sym: emoji)    |
-//! | Yours   | blue: set by you (W, O)                    |
+//! | Yours   | blue: set by you (Q, W, O)                 |
 //!
 //! Pure data and lookups; the reducer (`crate::input`) does the timing.
 
@@ -65,6 +66,7 @@ impl Holds {
                 label: "Emoji",
                 colour: HoldColour::System,
             },
+            Hold { key: KeyId::Q, action: Some(Action::NextStyle), label: "Next style", colour: HoldColour::Yours },
             Hold {
                 key: KeyId::W,
                 action: Some(Action::Chord(KeyId::Space, Modifiers::COMMAND)),
@@ -112,6 +114,7 @@ mod tests {
         assert_eq!(h.get(KeyId::G).map(|g| g.colour), Some(HoldColour::Handle));
         assert_eq!(h.action(KeyId::G), None, "G pairs with H; alone it just types");
         assert_eq!(h.action(KeyId::A), None);
-        assert_eq!(h.legend().len(), 7);
+        assert_eq!(h.action(KeyId::Q), Some(Action::NextStyle), "Q swaps keyboard styles");
+        assert_eq!(h.legend().len(), 8);
     }
 }

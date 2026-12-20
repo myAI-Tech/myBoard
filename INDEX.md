@@ -73,6 +73,7 @@ built for iOS and its Swift API), `shells/ios/myBoard.xcodeproj` (from `project.
 |---|---|
 | [`docs/STYLE_GUIDE.md`](docs/STYLE_GUIDE.md) | the look (colours, type, sizes, icon), how it behaves, how we write, and the code rules |
 | [`docs/COMPONENTS.md`](docs/COMPONENTS.md) | every on-screen piece: what it is, where it's decided, where it's drawn, how it fits each screen |
+| [`docs/FEATURES.md`](docs/FEATURES.md) | what myBoard does, by tier (Free and Pro): ready, in testing and planned; written for the project pages |
 | [`docs/MYAI_UI.md`](docs/MYAI_UI.md) | how myBoard fits the myAI UI library: shared tokens, what stays native, overflow and motion |
 | [`docs/HOW_IT_STAYS_PRIVATE.md`](docs/HOW_IT_STAYS_PRIVATE.md) | pairing, encryption and the wire format, in plain words |
 | [`docs/PRIVACY.md`](docs/PRIVACY.md) | each privacy promise, the code that keeps it and the test that checks it |

@@ -95,7 +95,7 @@ enum Arrangements {
 }
 
 extension BoardMode {
-    static let all: [BoardMode] = [.bridge, .split, .oneHand, .full]
+    static let all: [BoardMode] = [.bridge, .split, .oneHand, .full, .hex]
     /// What Arrange calls it.
     var title: String {
         switch self {
@@ -103,6 +103,7 @@ extension BoardMode {
         case .split: "Split"
         case .oneHand: "One hand"
         case .full: "Full screen"
+        case .hex: "Hex"
         }
     }
 }
@@ -675,6 +676,7 @@ extension BoardMode {
         case .split: "rectangle.split.2x1"
         case .oneHand: "hand.raised"
         case .full: "arrow.up.left.and.arrow.down.right"
+        case .hex: "hexagon"
         }
     }
 }

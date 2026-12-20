@@ -156,6 +156,9 @@ pub enum Action {
     Swipe(Direction),
     /// A media key: volume, brightness, music, the app launcher.
     Media(MediaKey),
+    /// Switch the keyboard to the next of your quick styles (say, from the sweep to Hex and
+    /// back). The app does it; nothing is sent to the computer.
+    NextStyle,
 }
 
 /// One button on a tile.
@@ -385,6 +388,43 @@ fn buttons(tile: Tile, rect: Rect, pitch: f64) -> Vec<Button> {
             let (col, row) = ((i % g.cols) as f64, (i / g.cols) as f64);
             let rect = Rect::new(g.x + col * (g.w + g.gap), g.y + row * (g.h + g.gap), g.w, g.h);
             Button { rect, label, symbol, action }
+        })
+        .collect()
+}
+
+/// `buttons` re-laid as a honeycomb cluster in `rect`, for the Hex style: hexagon buttons in
+/// one to three rows, each row half a button along from the last, as big as fit and centred.
+/// Like the hex keys (`arrange::honeycomb`), each button's rectangle is the part of its
+/// hexagon that's its alone (one cell wide, a row tall: no two overlap), and the app draws the
+/// hexagon round it, a sixth of its height above and below.
+pub fn cluster(buttons: &[Button], rect: Rect) -> Vec<Button> {
+    let n = buttons.len();
+    if n == 0 {
+        return Vec::new();
+    }
+    let row = crate::arrange::HEX_ROW;
+    // For each number of rows: how wide a cell can be, the rows (and their hexagons' points)
+    // fitting top to bottom, and the widest row (half a cell more if rows stagger) across.
+    let fit = |rows: usize| {
+        let cols = n.div_ceil(rows);
+        let across = cols as f64 + if rows > 1 { 0.5 } else { 0.0 };
+        let down = rows as f64 * row + row / 3.0;
+        ((rect.width / across).min(rect.height / down), rows, cols)
+    };
+    let (w, rows, cols) = (1..=3.min(n)).map(fit).max_by(|a, b| a.0.total_cmp(&b.0)).unwrap_or((0.0, 1, n));
+    if w <= 0.0 {
+        return Vec::new();
+    }
+    let h = w * row;
+    let top = rect.mid_y() - h * rows as f64 / 2.0;
+    buttons
+        .chunks(cols)
+        .enumerate()
+        .flat_map(|(r, chunk)| {
+            let along = if r % 2 == 1 { w / 2.0 } else { 0.0 };
+            let left = rect.mid_x() - (cols as f64 + if rows > 1 { 0.5 } else { 0.0 }) * w / 2.0 + along;
+            let y = top + r as f64 * h;
+            chunk.iter().enumerate().map(move |(c, b)| Button { rect: Rect::new(left + c as f64 * w, y, w, h), ..*b })
         })
         .collect()
 }

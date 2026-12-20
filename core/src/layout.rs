@@ -138,6 +138,11 @@ pub struct Layout {
     /// Glass the app's own controls must keep clear of too: the island and the status iOS
     /// draws by the closed Duo's camera (once arranged).
     pub keep_clear: Option<Rect>,
+    /// Hexagon keys in a honeycomb (the Hex mode, [`crate::arrange::Mode::Hex`]): each key's
+    /// rectangle is the part of its hexagon that's its alone, and the app draws the hexagon
+    /// round it: its top and bottom points reach a sixth of the rectangle's height into the rows
+    /// above and below, where the neighbours' hexagons leave room for them.
+    pub hex: bool,
 }
 
 /// A pointing stick on glass, ringed round the camera cutout, like the red nub between a
@@ -312,6 +317,7 @@ pub fn layout(board: &Board, screen: &Screen, reserved: &[Rect]) -> Layout {
         tiles: Vec::new(),
         bubbles: Vec::new(),
         keep_clear: None,
+        hex: false,
     }
 }
 
