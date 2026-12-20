@@ -77,6 +77,8 @@ fn check_rules(board: &Board, d: &Device, l: &Layout) {
     for (i, a) in l.keys.iter().enumerate() {
         assert!(screen.contains_rect(&a.rect), "{:?} off screen", a.key);
         assert!(a.rect.y >= bar - 1e-9, "{:?} under the top bar", a.key);
+        let home = screen.max_y() - myboard_core::layout::HOME_EDGE;
+        assert!(a.rect.max_y() <= home + 1e-9, "{:?} on the home edge, where iOS takes the swipe", a.key);
         for b in &l.keys[i + 1..] {
             assert!(!a.rect.intersects(&b.rect), "{:?} overlaps {:?}", a.key, b.key);
         }
@@ -185,9 +187,11 @@ fn keys_fill_the_width_and_centre_vertically() {
     let s = Screen { size: Size::new(600.0, 900.0), points_per_mm: 20.0, hinge: None };
     let l = layout::layout(board, &s, &[]);
     assert!((l.board.width - (600.0 - 16.0)).abs() < 1e-6, "fills the width: {}", l.board.width);
-    let area_top = 54.0 + (900.0 - 54.0) * board.trackpad.share;
-    let room = 900.0 - area_top;
-    assert!(((l.board.y - area_top) - (900.0 - l.board.max_y())).abs() < 1e-6 && l.board.height < room);
+    // (The usable area stops short of the home edge along the bottom.)
+    let bottom = 900.0 - myboard_core::layout::HOME_EDGE;
+    let area_top = 54.0 + (bottom - 54.0) * board.trackpad.share;
+    let room = bottom - area_top;
+    assert!(((l.board.y - area_top) - (bottom - l.board.max_y())).abs() < 1e-6 && l.board.height < room);
 }
 
 #[test]

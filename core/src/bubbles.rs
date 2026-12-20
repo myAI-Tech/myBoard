@@ -4,8 +4,10 @@
 //! | bubble    | hold it and…                                                             |
 //! |-----------|--------------------------------------------------------------------------|
 //! | Fingers   | any other finger swiping counts as that many fingers: 3 or 4 for the     |
-//! |           | Mac's swipes (Mission Control, desktops), 2 to scroll. Slide the held    |
-//! |           | finger up or down on the bubble to change the count (2 to 5).            |
+//! |           | Mac's swipes (Mission Control, desktops), 2 to scroll, and 1 to drag     |
+//! |           | (the click held while the finger moves: windows, selections, like the    |
+//! |           | Mac's three-finger drag). Slide the held finger up or down on the bubble |
+//! |           | to change the count (1 to 5).                                            |
 //! | Modifiers | its keys are held (Shift, or Ctrl+Alt…): hold it and tap Delete. A quick |
 //! |           | tap locks them on until the next tap, so no holding at all.              |
 //!
@@ -25,8 +27,8 @@ pub const MAX_BUBBLES: usize = 3;
 /// A bubble's size: its radius, in keys.
 const RADIUS: f64 = 0.55;
 
-/// The finger counts the Fingers bubble goes between.
-pub const FEWEST_FINGERS: u8 = 2;
+/// The finger counts the Fingers bubble goes between (1 is drag).
+pub const FEWEST_FINGERS: u8 = 1;
 pub const MOST_FINGERS: u8 = 5;
 
 /// What a bubble does.

@@ -309,7 +309,7 @@ struct ControlCenter: View {
     private var pro: some View {
         VStack(alignment: .leading, spacing: 8) {
             Text("Bubbles").font(.headline)
-            Text("Hold a bubble and tap a key, or tap it to lock its keys on. Hold Fingers and swipe with another finger to swipe with that many; slide on it to change the count. Drag them in Arrange.")
+            Text("Hold a bubble and tap a key, or tap it to lock its keys on. Hold Fingers and swipe with another finger to swipe with that many; slide on it to change the count. At 1 it drags: windows and selections move with your finger, like the Mac's three-finger drag. Drag them in Arrange.")
                 .font(.caption).foregroundStyle(.secondary)
             LazyVGrid(columns: grid, alignment: .center, spacing: 14) {
                 ForEach(Self.bubbleChoices.indices, id: \.self) { i in
