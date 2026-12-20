@@ -147,12 +147,6 @@ pub struct Arrangement {
     /// camera's side.
     #[uniffi(default = None)]
     pub left_hand: Option<bool>,
-    /// Where the island was dragged to, as shares (0 to 1) of `Picture.area` across and down;
-    /// `None` keeps it round the camera.
-    #[uniffi(default = None)]
-    pub island_x: Option<f64>,
-    #[uniffi(default = None)]
-    pub island_y: Option<f64>,
 }
 
 /// The board's four modes (`arrange.rs` `Mode`).
@@ -294,8 +288,6 @@ impl Arrangement {
         mode: None,
         height: None,
         left_hand: None,
-        island_x: None,
-        island_y: None,
     };
 }
 
@@ -326,8 +318,6 @@ impl From<Arranged> for Arrangement {
             mode: a.mode.map(BoardMode::from),
             height: a.height,
             left_hand: a.hand.map(|s| s == Side::Left),
-            island_x: a.island_at.map(|p| p.x),
-            island_y: a.island_at.map(|p| p.y),
         }
     }
 }
@@ -348,7 +338,6 @@ impl From<Arrangement> for Arranged {
             mode: a.mode.map(ArrangeMode::from),
             height: a.height,
             hand: a.left_hand.map(|left| if left { Side::Left } else { Side::Right }),
-            island_at: a.island_x.zip(a.island_y).map(|(x, y)| Point::new(x, y)),
             tiles: Tiles {
                 above: stack(a.tile_above, &a.then_above),
                 below: stack(a.tile_below, &a.then_below),
@@ -471,11 +460,9 @@ pub struct Picture {
     /// The app's menu button, a circle round the camera (on the closed Duo); `None`: the menu
     /// is in the top bar.
     pub menu_button: Option<Frame>,
-    /// The island (closed Duo): a capsule round the camera showing the connection, or where
-    /// it was dragged. While it's there the app draws it instead of `menu_button`.
+    /// The island (closed Duo): a capsule round the camera showing the connection. While
+    /// it's there the app draws it instead of `menu_button`.
     pub island: Option<Frame>,
-    /// True while the island sits round the camera (not dragged away).
-    pub island_docked: bool,
     /// What fills the free glass round the keys: trackpads, the Touch Bar, gesture buttons.
     pub tiles: Vec<TileView>,
 }
@@ -658,12 +645,10 @@ impl State {
                 area: empty,
                 menu_button: None,
                 island: None,
-                island_docked: false,
                 tiles: vec![],
             };
         };
         let board = self.board();
-        let docked = self.arranged.get(&self.posture).is_none_or(|a| a.island_x.is_none());
         let shifted = self.input.modifiers().contains(Modifiers::SHIFT);
         let pressed = self.input.pressed();
         let accented = handles::accented(&pressed, self.grab.map(|g| g.grab.handle));
@@ -698,7 +683,6 @@ impl State {
             area: self.area().into(),
             menu_button: l.menu.map(Frame::from),
             island: l.island.map(Frame::from),
-            island_docked: l.island.is_some() && docked,
             tiles: l
                 .tiles
                 .iter()

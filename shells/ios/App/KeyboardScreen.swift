@@ -24,13 +24,8 @@ struct KeyboardScreen: View {
     /// Keep the status bar, so the Dynamic Island goes on showing what's playing, timers and
     /// the like: the board starts below it. Off gives the keys the whole glass.
     @AppStorage("showIsland") private var showIsland = true
-    /// The closed Duo's island, opened into its controls (a tap opens and closes it).
+    /// The closed Duo's island, grown into its controls (a tap grows it; a tap elsewhere shrinks it).
     @State private var islandOpen = false
-    /// How far the island is being dragged right now, before it's put down.
-    @State private var islandDrag: CGSize = .zero
-    /// A finger on the island: when it went down, and whether it has moved (a drag) or been
-    /// held (the control centre opened), so lifting it isn't also a tap.
-    @State private var islandTouch: (since: Date, moved: Bool, held: Bool)?
     /// The control centre (ControlCenter.swift) is open.
     @State private var showControls = false
 
@@ -260,117 +255,117 @@ struct KeyboardScreen: View {
 
     // MARK: The island
 
-    /// The island (core/src/arrange.rs, `island`): a capsule round the camera, like the Dynamic
-    /// Island, with the connection at a glance (its dot, and the computer's number in your
-    /// list). Tap it to open the controls; hold it for the control centre; drag it anywhere (it
-    /// stays there, and "Put the island back" returns it to the camera).
+    /// The island (core/src/arrange.rs, `island`): a black pill round the camera, drawn like
+    /// the iOS Dynamic Island's compact look: a glyph at each end, the camera between them.
+    /// The leading glyph is the computer, tinted by the connection (green connected, amber
+    /// paused, grey looking) with its number in your list; the trailing one is Keys or
+    /// Trackpad. It stays by the camera (only the stick and the bubbles move). Tap: it grows,
+    /// as the Dynamic Island does, into the controls used most. Hold: the control centre.
     @ViewBuilder private func island(_ frame: CGRect) -> some View {
         let status = model.connection.status
-        let dot = status.isConnected ? (model.connection.paused ? model.look.paused : model.look.ok) : model.look.waiting
+        let tint = status.isConnected ? (model.connection.paused ? model.look.paused : model.look.ok) : model.look.waiting
         let number = model.connection.currentName.flatMap { Keychain.computers().firstIndex(of: $0) }.map { $0 + 1 }
-        // Round the camera, the camera's end of the capsule stays clear: the status sits at the other end.
-        let ring = model.picture.islandDocked ? model.picture.menuButton?.rect : nil
+        // The camera's end of the pill stays clear; the glyphs sit either side of it.
+        let ring = model.picture.menuButton?.rect
         let cameraOnRight = ring.map { $0.midX > frame.midX } ?? false
         let clearOfCamera = ring?.width ?? 0
-        let capsule = Capsule().fill(.black)
-            .overlay(Capsule().strokeBorder(Color(model.look.accent).opacity(islandOpen ? 0.7 : 0.25), lineWidth: 1))
-        capsule
-            .overlay {
-                HStack(spacing: 6) {
-                    Circle().fill(Color(dot)).frame(width: 9, height: 9)
-                    if let number { Text("\(number)").font(.caption.bold().monospacedDigit()) }
-                    Image(systemName: model.picture.trackpadMode ? "rectangle.and.hand.point.up.left" : "keyboard")
-                        .font(.caption)
-                }
-                .foregroundStyle(Color(model.look.legend))
-                .padding(cameraOnRight ? .trailing : .leading, clearOfCamera)
-            }
-            .frame(width: frame.width, height: frame.height)
-            .contentShape(Capsule())
-            // One gesture does all three (separate tap, hold and drag gestures fought over the
-            // finger, and the drag lost): moved past a few points it's a drag; still after
-            // 0.4 s it's a hold; lifted before either it's a tap.
-            .gesture(
-                DragGesture(minimumDistance: 0, coordinateSpace: .global)
-                    .onChanged { drag in
-                        let moved = hypot(drag.translation.width, drag.translation.height) > 8
-                        if islandTouch == nil {
-                            let start = Date()
-                            islandTouch = (start, false, false)
-                            Task { @MainActor in
-                                try? await Task.sleep(for: .milliseconds(400))
-                                // Still this same touch, still and not yet held.
-                                guard let t = islandTouch, t.since == start, !t.moved, !t.held else { return }
-                                islandTouch?.held = true
-                                openControls()
+        let glyph = Font.system(size: frame.height * 0.36, weight: .semibold)
+        Group {
+            if islandOpen {
+                islandExpanded(from: frame, cameraOnRight: cameraOnRight)
+            } else {
+                Capsule().fill(.black)
+                    .overlay {
+                        HStack(spacing: 4) {
+                            HStack(spacing: 3) {
+                                Image(systemName: "laptopcomputer").foregroundStyle(Color(tint))
+                                if let number { Text("\(number)").monospacedDigit() }
                             }
+                            Spacer(minLength: 0)
+                            Image(systemName: model.picture.trackpadMode ? "rectangle.and.hand.point.up.left.fill" : "keyboard.fill")
                         }
-                        guard var t = islandTouch, !t.held else { return }
-                        if moved { t.moved = true; islandTouch = t }
-                        if t.moved { islandDrag = drag.translation }
+                        .font(glyph)
+                        .foregroundStyle(.white)
+                        .padding(.horizontal, frame.height * 0.32)
+                        .padding(cameraOnRight ? .trailing : .leading, clearOfCamera)
                     }
-                    .onEnded { drag in
-                        let t = islandTouch
-                        islandTouch = nil
-                        islandDrag = .zero
-                        guard let t, !t.held else { return }
-                        guard t.moved else {
-                            withAnimation(.spring(duration: 0.3)) { islandOpen.toggle() }
-                            return
-                        }
-                        // Kept as shares of the glass, so it stays put when the screen turns.
-                        let area = model.picture.area.rect
-                        guard area.width > 0, area.height > 0 else { return }
-                        let x = (frame.midX + drag.translation.width - area.minX) / area.width
-                        let y = (frame.midY + drag.translation.height - area.minY) / area.height
-                        islandOpen = false
-                        model.arrange(with: { $0.islandX = x; $0.islandY = y })
-                    })
-            .sensoryFeedback(.impact(weight: .light), trigger: showControls)
-            .accessibilityAddTraits(.isButton)
-            .accessibilityAction { withAnimation(.spring(duration: 0.3)) { islandOpen.toggle() } }
-            .accessibilityAction(named: "Controls") { openControls() }
-            .accessibilityLabel("myBoard controls: \(status.text)")
-            .offset(islandDrag)
-            .position(x: frame.midX, y: frame.midY)
-        if islandOpen { islandControls(below: frame) }
+                    .frame(width: frame.width, height: frame.height)
+                    .contentShape(Capsule())
+                    .onTapGesture { withAnimation(.spring(duration: 0.35, bounce: 0.25)) { islandOpen = true } }
+                    .onLongPressGesture(minimumDuration: 0.4) { openControls() }
+                    .accessibilityAddTraits(.isButton)
+                    .accessibilityAction(named: "Controls") { openControls() }
+                    .accessibilityLabel("myBoard: \(status.text)")
+                    .position(x: frame.midX, y: frame.midY)
+            }
+        }
+        .sensoryFeedback(.impact(weight: .light), trigger: showControls)
     }
 
-    /// The island opened: the controls used most, one tap each, just under it.
-    private func islandControls(below frame: CGRect) -> some View {
+    /// The island grown, as the Dynamic Island does: from the camera's corner into a rounded
+    /// card with the controls used most, under the camera's row. Tap the computer to switch,
+    /// "…" for the control centre, or anywhere else on the glass to shrink it back.
+    private func islandExpanded(from frame: CGRect, cameraOnRight: Bool) -> some View {
         let trackpad = model.picture.trackpadMode
         let area = model.picture.area.rect
-        let width = min(area.width - 16, 340)
+        let width = min(area.width - 16, 360)
         let close = { withAnimation(.spring(duration: 0.3)) { islandOpen = false } }
-        return HStack(spacing: 8) {
-            Button { showPairing = true; close() } label: {
-                Label(model.connection.currentName ?? "Computers", systemImage: "desktopcomputer")
-                    .lineLimit(1)
+        // From the camera's end of the island, kept on the glass.
+        let x = cameraOnRight ? min(frame.maxX, area.maxX - 8) - width : max(frame.minX, area.minX + 8)
+        return ZStack(alignment: .topLeading) {
+            // Anywhere else on the glass shrinks it back.
+            Color.clear.contentShape(Rectangle()).onTapGesture(perform: close)
+            VStack(alignment: .leading, spacing: 12) {
+                // The camera's row: the connection beside it.
+                HStack {
+                    if cameraOnRight { connectionLine; Spacer(minLength: frame.height) } else { Spacer(minLength: frame.height); connectionLine }
+                }
+                .frame(height: frame.height)
+                HStack(spacing: 10) {
+                    islandButton("laptopcomputer", "Computers", false) { showPairing = true; close() }
+                    islandButton(trackpad ? "keyboard" : "rectangle.and.hand.point.up.left", trackpad ? "Keys" : "Trackpad", trackpad) {
+                        model.chooseTrackpad(!trackpad); close()
+                    }
+                    islandButton("slider.horizontal.3", "Arrange", false) { model.arranging = true; close() }
+                    islandButton(model.connection.paused ? "play.fill" : "pause.fill",
+                          model.connection.paused ? "Resume typing" : "Pause typing", model.connection.paused) {
+                        model.connection.paused.toggle()
+                    }
+                    Spacer(minLength: 0)
+                    islandButton("ellipsis", "Controls", false) { openControls() }
+                }
             }
-            Spacer(minLength: 4)
-            Button { model.chooseTrackpad(!trackpad); close() } label: {
-                Image(systemName: trackpad ? "keyboard" : "rectangle.and.hand.point.up.left")
-            }
-            .accessibilityLabel(trackpad ? "Keys" : "Trackpad")
-            Button { model.arranging = true; close() } label: { Image(systemName: "slider.horizontal.3") }
-                .accessibilityLabel("Arrange")
-            Button { model.connection.paused.toggle(); close() } label: {
-                Image(systemName: model.connection.paused ? "play.fill" : "pause.fill")
-            }
-            .accessibilityLabel(model.connection.paused ? "Resume typing" : "Pause typing")
-            Button(action: openControls) { Image(systemName: "ellipsis") }
-                .accessibilityLabel("Controls")
+            .buttonStyle(.plain)
+            .foregroundStyle(.white)
+            .padding(.horizontal, 14).padding(.bottom, 14)
+            .frame(width: width, alignment: .leading)
+            .background(RoundedRectangle(cornerRadius: frame.height / 2 + 6, style: .continuous).fill(.black))
+            .offset(x: x, y: frame.minY)
+            .transition(.scale(scale: 0.4, anchor: cameraOnRight ? .topTrailing : .topLeading).combined(with: .opacity))
         }
-        .buttonStyle(.plain)
-        .font(.callout)
-        .foregroundStyle(Color(model.look.legend))
-        .padding(.horizontal, 16).padding(.vertical, 12)
-        .frame(width: width)
-        .background(Capsule().fill(.black).overlay(Capsule().strokeBorder(Color(model.look.accent).opacity(0.5), lineWidth: 1)))
-        // Under the island, kept on the glass.
-        .position(x: min(max(frame.midX, area.minX + width / 2 + 8), area.maxX - width / 2 - 8),
-                  y: frame.maxY + 34)
-        .transition(.scale(scale: 0.6, anchor: .top).combined(with: .opacity))
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+    }
+
+    /// One round button in the grown island, lit with the accent when on.
+    private func islandButton(_ symbol: String, _ label: String, _ on: Bool, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            Image(systemName: symbol)
+                .font(.system(size: 17, weight: .semibold))
+                .frame(width: 44, height: 44)
+                .background(Circle().fill(on ? Color(model.look.accent) : .white.opacity(0.14)))
+                .foregroundStyle(on ? .black : .white)
+        }
+        .accessibilityLabel(label)
+    }
+
+    /// The connection in words, for the grown island.
+    private var connectionLine: some View {
+        let s = model.connection.status
+        let tint = s.isConnected ? (model.connection.paused ? model.look.paused : model.look.ok) : model.look.waiting
+        return HStack(spacing: 6) {
+            Circle().fill(Color(tint)).frame(width: 8, height: 8)
+            Text(s.text).font(.callout).lineLimit(1).minimumScaleFactor(0.7)
+        }
     }
 
     private var localNetworkOff: some View {
