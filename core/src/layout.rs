@@ -135,6 +135,9 @@ pub struct Layout {
     pub tiles: Vec<PlacedTile>,
     /// The bubbles floating over the glass (once arranged; see [`crate::bubbles`]).
     pub bubbles: Vec<PlacedBubble>,
+    /// Glass the app's own controls must keep clear of too: the island and the status iOS
+    /// draws by the closed Duo's camera (once arranged).
+    pub keep_clear: Option<Rect>,
 }
 
 /// A pointing stick on glass, ringed round the camera cutout, like the red nub between a
@@ -308,6 +311,7 @@ pub fn layout(board: &Board, screen: &Screen, reserved: &[Rect]) -> Layout {
         island: None,
         tiles: Vec::new(),
         bubbles: Vec::new(),
+        keep_clear: None,
     }
 }
 

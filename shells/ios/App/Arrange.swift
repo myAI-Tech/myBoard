@@ -40,6 +40,8 @@ enum Arrangements {
         var leftHand: Bool?
         /// The bubbles: what each does and where it is.
         var bubbles: [SavedBubble]?
+        /// The curve and reach sliders.
+        var curve, reach: Double?
     }
 
     private struct SavedBubble: Codable {
@@ -66,7 +68,8 @@ enum Arrangements {
                            thenBetween: then(s.then?["between"]),
                            mode: BoardMode.all.first { "\($0)" == s.mode }, height: s.height,
                            leftHand: s.leftHand,
-                           bubbles: (s.bubbles ?? []).map { BubbleSpec(fingers: $0.fingers, mods: $0.mods, x: $0.x, y: $0.y) })
+                           bubbles: (s.bubbles ?? []).map { BubbleSpec(fingers: $0.fingers, mods: $0.mods, x: $0.x, y: $0.y) },
+                           curve: s.curve, reach: s.reach)
     }
 
     /// `nil` forgets it: the board goes back to how its file has it.
@@ -82,7 +85,8 @@ enum Arrangements {
                           .reduce(into: [String: [String]]()) { d, p in if !p.1.isEmpty { d[p.0] = p.1.map(\.name) } },
                       mode: a.mode.map { "\($0)" }, height: a.height,
                       leftHand: a.leftHand,
-                      bubbles: a.bubbles.map { SavedBubble(fingers: $0.fingers, mods: $0.mods, x: $0.x, y: $0.y) })
+                      bubbles: a.bubbles.map { SavedBubble(fingers: $0.fingers, mods: $0.mods, x: $0.x, y: $0.y) },
+                      curve: a.curve, reach: a.reach)
         UserDefaults.standard.set(try? JSONEncoder().encode(s), forKey: key(p, wide))
     }
 
@@ -350,6 +354,9 @@ struct ArrangeSurface: UIViewRepresentable {
         private var draggingStick = false
         /// This drag began on a bubble (its index): it moves that bubble.
         private var draggingBubble: Int?
+        /// This drag began on one of the outline's handles: which side (-1 left or top, 1
+        /// right or bottom, 0 neither), and the arrangement and board when it began.
+        private var handle: (x: CGFloat, y: CGFloat, from: Arrangement, board: CGRect)?
 
         init(model: KeyboardModel) { self.model = model }
 
@@ -365,6 +372,16 @@ struct ArrangeSurface: UIViewRepresentable {
             } else if g.state == .began, active == 0, let stick = model.picture.stick?.rect,
                stick.insetBy(dx: -12, dy: -12).contains(at) {
                 draggingStick = true
+            } else if g.state == .began, active == 0, let side = ArrangeOutline.handle(at: at, model.picture) {
+                handle = (side.x, side.y, model.arrangement, model.picture.board.rect)
+            }
+            if let h = handle {
+                if [.began, .changed].contains(g.state) {
+                    model.arrange(Self.pulled(h, by: g.translation(in: g.view), area: model.picture.area.rect))
+                } else {
+                    handle = nil
+                }
+                return
             }
             if let i = draggingBubble {
                 if [.began, .changed].contains(g.state) {
@@ -397,7 +414,7 @@ struct ArrangeSurface: UIViewRepresentable {
         }
 
         @objc func pinch(_ g: UIPinchGestureRecognizer) {
-            if draggingStick || draggingBubble != nil { return }
+            if draggingStick || draggingBubble != nil || handle != nil { return }
             follow(g.state) { self.zoom = g.scale }
         }
 
@@ -427,6 +444,33 @@ struct ArrangeSurface: UIViewRepresentable {
             model.arrange(next)
         }
 
+        /// The arrangement with a handle pulled `by` this far: a side handle makes the keys wider
+        /// or taller, a corner handle both, and the side across from it stays put. For the
+        /// one-handed sweep (which places itself), across changes its reach and up its height.
+        static func pulled(_ h: (x: CGFloat, y: CGFloat, from: Arrangement, board: CGRect), by t: CGPoint,
+                           area: CGRect) -> Arrangement {
+            let (a, b) = (h.from, h.board)
+            guard b.width > 1, b.height > 1 else { return a }
+            var next = a
+            let wider = h.x * t.x // outwards is positive, on either side
+            let taller = h.y * t.y
+            let sweep = area.height > area.width && (a.fan == true || a.mode == .oneHand || a.mode == nil)
+            if h.x != 0 {
+                if sweep {
+                    next.reach = min(1, max(0.5, (a.reach ?? 0.97) + wider / area.width))
+                } else {
+                    next.width = max(0.6, (a.width ?? 1) * (b.width + wider) / b.width)
+                    next.dx = a.dx + h.x * wider / 2
+                }
+            }
+            if h.y != 0 {
+                next.height = max(0.6, (a.height ?? 1) * (b.height + taller) / b.height)
+                next.dy = a.dy + h.y * taller / 2
+            }
+            next.mode = a.mode == .oneHand ? .oneHand : nil
+            return next
+        }
+
         /// The core keeps the board on screen, so a drag past the edge stops there. Save where
         /// the board really went, so dragging back moves it straight away.
         private func settle() {
@@ -442,17 +486,60 @@ struct ArrangeSurface: UIViewRepresentable {
 }
 
 /// The board's outline while arranging, so it's clear the keys are being arranged.
+///
+/// While arranging it carries handles, like a photo being cropped: one in the middle of each
+/// side (wider, taller) and one at each corner (both). Drag inside it to move the board;
+/// pinch for a quick size.
 struct ArrangeOutline: View {
     let model: KeyboardModel
+    var handles = false
+
+    /// The outline: just outside the keys, but kept on the glass (a full-size board reaches
+    /// its edges).
+    static func outline(_ pic: Picture) -> CGRect {
+        pic.board.rect.insetBy(dx: -8, dy: -8).intersection(pic.area.rect)
+    }
+
+    /// Each handle: where it is, and which sides it pulls (-1 left or top, 1 right or bottom).
+    static func handles(_ pic: Picture) -> [(at: CGPoint, x: CGFloat, y: CGFloat)] {
+        let r = outline(pic)
+        let sides: [(CGFloat, CGFloat)] = [(-1, -1), (0, -1), (1, -1), (-1, 0), (1, 0), (-1, 1), (0, 1), (1, 1)]
+        return sides.map { side in
+            let (x, y) = side
+            return (at: CGPoint(x: r.midX + x * r.width / 2, y: r.midY + y * r.height / 2), x: x, y: y)
+        }
+    }
+
+    /// The handle under a finger at `p` (within a fingertip of it), if any.
+    static func handle(at p: CGPoint, _ pic: Picture) -> (x: CGFloat, y: CGFloat)? {
+        let distance = { (h: (at: CGPoint, x: CGFloat, y: CGFloat)) in hypot(h.at.x - p.x, h.at.y - p.y) }
+        guard let nearest = handles(pic).min(by: { distance($0) < distance($1) }), distance(nearest) < 28 else { return nil }
+        return (nearest.x, nearest.y)
+    }
 
     var body: some View {
-        // Just outside the keys, but kept on the glass: a full-size board reaches its edges.
-        let outline = model.picture.board.rect.insetBy(dx: -8, dy: -8).intersection(model.picture.area.rect)
-        RoundedRectangle(cornerRadius: model.picture.pitch * 0.25)
-            .strokeBorder(Color(model.look.accent), style: StrokeStyle(lineWidth: 1.5, dash: [6, 4]))
-            .frame(width: max(0, outline.width), height: max(0, outline.height))
-            .position(x: outline.midX, y: outline.midY)
-            .allowsHitTesting(false)
+        let outline = Self.outline(model.picture)
+        let accent = Color(model.look.accent)
+        ZStack(alignment: .topLeading) {
+            RoundedRectangle(cornerRadius: model.picture.pitch * 0.25)
+                .strokeBorder(accent, style: StrokeStyle(lineWidth: 1.5, dash: [6, 4]))
+                .frame(width: max(0, outline.width), height: max(0, outline.height))
+                .position(x: outline.midX, y: outline.midY)
+            if handles {
+                ForEach(Array(Self.handles(model.picture).enumerated()), id: \.offset) { _, h in
+                    // Corners round; sides a short bar along the side.
+                    let corner = h.x != 0 && h.y != 0
+                    RoundedRectangle(cornerRadius: 5)
+                        .fill(.white)
+                        .overlay(RoundedRectangle(cornerRadius: 5).strokeBorder(accent, lineWidth: 2))
+                        .frame(width: corner ? 18 : (h.x == 0 ? 34 : 10), height: corner ? 18 : (h.y == 0 ? 34 : 10))
+                        .shadow(color: .black.opacity(0.4), radius: 3)
+                        .position(h.at)
+                }
+            }
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+        .allowsHitTesting(false)
     }
 }
 
@@ -465,7 +552,7 @@ struct ArrangeBar: View {
         let pic = model.picture
         // The switches live in one menu, so the bar fits upright as well as sideways.
         HStack(spacing: 16) {
-            Text("Drag to move, pinch to resize").foregroundStyle(.secondary)
+            Text("Drag to move, pull a handle to size").foregroundStyle(.secondary)
                 .lineLimit(1).minimumScaleFactor(0.6)
             Spacer(minLength: 4)
             Menu {
@@ -551,6 +638,22 @@ struct ArrangeTab: View {
                     }
                 }
             }
+            // The arc's shape: how far rows bend round the thumb, and (upright, one thumb)
+            // how far across the sweep reaches. Shorter is easier to reach.
+            if model.arrangement.fan == true || model.arrangement.mode == .oneHand || upright {
+                VStack(alignment: .leading, spacing: 6) {
+                    ArcSlider(title: "Curve", symbol: "point.topleft.down.to.point.bottomright.curvepath",
+                              value: model.arrangement.curve ?? 0.55, range: 0...1) { v in
+                        model.arrange(with: { $0.curve = v })
+                    }
+                    if upright {
+                        ArcSlider(title: "Reach", symbol: "hand.point.up.left", value: model.arrangement.reach ?? 0.97,
+                                  range: 0.5...1) { v in
+                            model.arrange(with: { $0.reach = v })
+                        }
+                    }
+                }
+            }
             VStack(spacing: 8) {
                 Button { model.arranging = true; close() } label: {
                     Pill(symbol: "arrow.up.and.down.and.arrow.left.and.right", title: "Move, size and pieces", detail: "On the glass")
@@ -573,5 +676,26 @@ extension BoardMode {
         case .oneHand: "hand.raised"
         case .full: "arrow.up.left.and.arrow.down.right"
         }
+    }
+}
+
+/// A slider in a pill, its icon and name on the left: the arc's curve and reach. Changes as
+/// it's dragged, so the board follows the finger.
+struct ArcSlider: View {
+    let title: String
+    let symbol: String
+    let value: Double
+    let range: ClosedRange<Double>
+    let set: (Double) -> Void
+
+    var body: some View {
+        HStack(spacing: 10) {
+            Image(systemName: symbol).frame(width: 22)
+            Text(title).frame(width: 52, alignment: .leading)
+            Slider(value: Binding(get: { value }, set: set), in: range)
+        }
+        .font(.callout)
+        .padding(.horizontal, 14).padding(.vertical, 6)
+        .background(.white.opacity(0.08), in: Capsule())
     }
 }

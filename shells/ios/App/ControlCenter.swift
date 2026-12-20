@@ -50,9 +50,11 @@ struct ControlCenter: View {
     var body: some View {
         let area = model.picture.area.rect
         let rail = railFrame
-        // Beside the rail (on the side away from the camera), else centred at the top.
-        let width = max(0, min(area.width - 24 - (rail.map { $0.width + 12 } ?? 0), 420))
-        let x = rail.map { r in r.midX > area.midX ? r.minX - 12 - width / 2 : r.maxX + 12 + width / 2 } ?? area.midX
+        // Beside the rail (on the side away from the camera), else at the top, beside the
+        // camera's column (the clock and battery iOS draws there).
+        let top = model.picture.besideCamera(CGRect(x: area.minX + 12, y: area.minY + 12, width: area.width - 24, height: 100))
+        let width = max(0, min(rail == nil ? top.width : area.width - 24 - (rail?.width ?? 0) - 12, 420))
+        let x = rail.map { r in r.midX > area.midX ? r.minX - 12 - width / 2 : r.maxX + 12 + width / 2 } ?? top.midX
         ZStack(alignment: .topLeading) {
             // The glass behind dims; a tap there closes the panel.
             Color.black.opacity(0.35)

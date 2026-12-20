@@ -73,6 +73,12 @@ pub struct Arrangement {
     pub hand: Option<Side>,
     /// The bubbles floating over the glass ([`crate::bubbles`]), where they were put.
     pub bubbles: [Option<Bubble>; MAX_BUBBLES],
+    /// How far the thumb arc bends rows round the thumb, 0 (flat) to 1 (the whole quarter
+    /// circle): the curve slider. `None` is [`FAN_BEND`].
+    pub curve: Option<f64>,
+    /// How far across the glass the one-handed sweep reaches, 0.5 to 1 (shorter is easier
+    /// to reach with the thumb, with smaller keys). `None` is [`ONE_HAND_ACROSS`].
+    pub reach: Option<f64>,
 }
 
 impl Default for Arrangement {
@@ -93,6 +99,8 @@ impl Default for Arrangement {
             stick_at: None,
             hand: None,
             bubbles: [None; MAX_BUBBLES],
+            curve: None,
+            reach: None,
         }
     }
 }
@@ -108,6 +116,8 @@ pub fn arrange(l: &Layout, area: Rect, board_has_trackpad: bool, a: &Arrangement
     }
     let a = &with_mode(l, area, a);
     let scale = a.scale.clamp(MIN_SCALE, 1.0);
+    // How far an arc bends (the curve slider).
+    let bend = a.curve.unwrap_or(FAN_BEND).clamp(0.0, 1.0);
     let pitch = l.pitch * scale;
     // Held upright with no hinge, an arc is always the one-handed sweep round the holding
     // thumb, never two split halves (too narrow upright to hold with both thumbs): in One
@@ -168,9 +178,19 @@ pub fn arrange(l: &Layout, area: Rect, board_has_trackpad: bool, a: &Arrangement
         //    which places the keys itself.)
         let moved = shift(&keys, a.dx, a.dy);
         match bounds(&moved) {
-            _ if arc_hand.is_some() => joined_space(one_thumb_arc(&keys, area, arc_hand.unwrap_or(Side::Right))),
+            _ if arc_hand.is_some() => {
+                let sweep = Sweep {
+                    bend,
+                    reach: a.reach.unwrap_or(ONE_HAND_ACROSS).clamp(0.5, 1.0),
+                    // Taller or shorter (1+0, the edge handles), within keys that stay about
+                    // square: never the tall slivers a stretched flat board would bend into.
+                    rise: ONE_HAND_RISE * a.height.unwrap_or(1.0).clamp(0.75, 1.25),
+                    shape: bounds(&l.keys).map_or(0.33, |b| b.height / b.width.max(1.0)),
+                };
+                joined_space(one_thumb_arc(&keys, area, arc_hand.unwrap_or(Side::Right), sweep))
+            }
             _ if a.fan == Some(true) => {
-                let fanned = fan(&keys, area, l.hinge.filter(|_| panel_hinge), scale * width, scale * height);
+                let fanned = fan(&keys, area, l.hinge.filter(|_| panel_hinge), scale * width, scale * height, bend);
                 match (a.join_space == Some(true), l.hinge.filter(|_| panel_hinge)) {
                     (true, None) => joined_space(fanned),
                     // Across a hinge: no key can sit on it, so each space bar runs up to it.
@@ -252,6 +272,7 @@ pub fn arrange(l: &Layout, area: Rect, board_has_trackpad: bool, a: &Arrangement
         stick,
         tiles,
         bubbles,
+        keep_clear: tiles_keep_off,
         island,
         clear: !keys.iter().any(|k| l.avoided.iter().any(|r| k.rect.intersects(r))),
         pitch,
@@ -317,13 +338,23 @@ fn holding_hand(l: &Layout, a: &Arrangement, area: Rect) -> Side {
 /// board's own shape it rises (its far keys bend inwards, so it needs the extra height to keep
 /// them about square).
 const ONE_HAND_ACROSS: f64 = 0.97;
-const ONE_HAND_RISE: f64 = 1.3;
+const ONE_HAND_RISE: f64 = 1.1;
+
+/// The one-handed sweep's shape: how far it bends, how far across it reaches (a share of the
+/// glass), how much taller than square it stands, and the flat board's height over width.
+#[derive(Debug, Clone, Copy)]
+struct Sweep {
+    bend: f64,
+    reach: f64,
+    rise: f64,
+    shape: f64,
+}
 
 /// One hand, upright: the whole board joined into one block and bent round the holding
 /// thumb's bottom corner, as one half of the thumb arc is (see [`fan`]), but across the whole
 /// width. The bottom row runs flat along the bottom from the thumb; each row above bows round
 /// it, so the keys the thumb reaches least (the far top corner) are pulled in along the arc.
-fn one_thumb_arc(keys: &[PlacedKey], area: Rect, hand: Side) -> Vec<PlacedKey> {
+fn one_thumb_arc(keys: &[PlacedKey], area: Rect, hand: Side, sweep: Sweep) -> Vec<PlacedKey> {
     let Some(all) = bounds(keys) else { return keys.to_vec() };
     if all.width <= 0.0 || area.height <= 0.0 {
         return keys.to_vec();
@@ -333,10 +364,12 @@ fn one_thumb_arc(keys: &[PlacedKey], area: Rect, hand: Side) -> Vec<PlacedKey> {
     let as_one: Vec<PlacedKey> = keys.iter().map(|k| PlacedKey { side: hand, ..*k }).collect();
     let far_edge = if hand == Side::Right { area.x } else { area.max_x() };
     let wall = Rect::new(far_edge, area.y, 0.0, area.height);
-    let across = ONE_HAND_ACROSS / FAN_ACROSS;
-    let rise = area.width * ONE_HAND_ACROSS * all.height / all.width * ONE_HAND_RISE;
+    // As tall as the flat board's own shape at this width (so keys come out about square),
+    // times `rise`.
+    let across = sweep.reach / FAN_ACROSS;
+    let rise = area.width * sweep.reach * sweep.shape * sweep.rise;
     let up = rise / (area.height * FAN_UP);
-    fan(&as_one, area, Some(wall), across, up)
+    fan(&as_one, area, Some(wall), across, up, sweep.bend)
         .into_iter()
         .zip(keys)
         .map(|(f, k)| PlacedKey { side: k.side, ..f })
@@ -364,17 +397,17 @@ const FAN_KEY: f64 = 0.92;
 /// straight edges stay put, the far corner is pulled in along the arc, rows bow round the
 /// thumb, and each key turns to follow its row. Key order never changes, so typing is still
 /// by feel.
-fn fan(keys: &[PlacedKey], area: Rect, hinge: Option<Rect>, across: f64, up: f64) -> Vec<PlacedKey> {
+fn fan(keys: &[PlacedKey], area: Rect, hinge: Option<Rect>, across: f64, up: f64, bend: f64) -> Vec<PlacedKey> {
     let half = |s| bounds_of(keys.iter().filter(|k| k.side == s));
     // Each half's panel: either side of the hinge, or of the middle.
     let (left_end, right_start) = hinge.map_or((area.mid_x(), area.mid_x()), |h| (h.x, h.max_x()));
     let panel_width = |s| if s == Side::Left { left_end - area.x } else { area.max_x() - right_start };
 
     // Square to quarter-disc: (x, y) in 0..1 from the corner, out to the arc.
-    // Part of the way there: FAN_BEND.
+    // Part of the way there: `bend` (the curve slider; FAN_BEND unless changed).
     let disc = |x: f64, y: f64| {
         let (dx, dy) = (x * (1.0 - y * y / 2.0).sqrt(), y * (1.0 - x * x / 2.0).sqrt());
-        (x + (dx - x) * FAN_BEND, y + (dy - y) * FAN_BEND)
+        (x + (dx - x) * bend, y + (dy - y) * bend)
     };
 
     keys.iter()
@@ -897,6 +930,28 @@ mod tests {
     }
 
     #[test]
+    fn the_sweep_keeps_keys_about_square_and_follows_the_curve_and_reach_sliders() {
+        let (l, area) = closed_upright();
+        let letters =
+            |a: &Layout| -> Vec<Rect> { a.keys.iter().filter(|k| k.key.name().len() == 1).map(|k| k.rect).collect() };
+        // Even with the keys stretched tall by hand first, no letter is more than a bit taller
+        // than it is wide.
+        let tall = Arrangement { height: Some(3.0), ..Arrangement::default() };
+        let swept = arrange(&l, area, true, &tall);
+        let aspect = |r: &Rect| r.height / r.width;
+        let mean = letters(&swept).iter().map(aspect).sum::<f64>() / letters(&swept).len() as f64;
+        assert!(mean < 1.45, "about square: {mean}");
+        let plain = arrange(&l, area, true, &Arrangement::default());
+        let as_is = letters(&plain).iter().map(aspect).sum::<f64>() / letters(&plain).len() as f64;
+        assert!(as_is < 1.2, "as it comes, nearly square: {as_is}");
+        // Curve 0: flat rows, nothing turned. Reach 0.6: a narrower sweep by the thumb.
+        let flat = arrange(&l, area, true, &Arrangement { curve: Some(0.0), ..Arrangement::default() });
+        assert!(flat.keys.iter().all(|k| k.angle.abs() < 1e-6));
+        let near = arrange(&l, area, true, &Arrangement { reach: Some(0.6), ..Arrangement::default() });
+        assert!(near.board.width < swept.board.width * 0.8 && near.board.max_x() > area.max_x() - 20.0);
+    }
+
+    #[test]
     fn upright_on_the_closed_duo_the_arc_is_one_sweep_never_split_halves() {
         let (l, area) = closed_upright();
         let one = arrange(&l, area, true, &Arrangement { mode: Some(Mode::OneHand), ..Arrangement::default() });
@@ -912,16 +967,21 @@ mod tests {
     }
 
     #[test]
-    fn a_row_and_the_trackpad_beyond_it_line_up_clear_of_the_cameras_status() {
+    fn rows_and_the_trackpad_keep_clear_of_the_cameras_status() {
         let (l, area) = closed_upright();
         let ring = l.menu.expect("a ring round the camera");
         let tiles = Tiles::default().with(Spot::Above, Some(Tile::Gestures));
-        let a = Arrangement { mode: Some(Mode::Bridge), tiles, ..Arrangement::default() };
+        // The keys down at the bottom, so the row above them is below the status.
+        let a = Arrangement { mode: Some(Mode::Bridge), tiles, dy: 400.0, ..Arrangement::default() };
         let laid = arrange(&l, area, true, &a);
         let above: Vec<_> = laid.tiles.iter().filter(|t| t.spot == Spot::Above).collect();
         assert!(above.len() == 2, "the gesture row, then the trackpad: {above:?}");
-        assert!((above[0].rect.max_x() - above[1].rect.max_x()).abs() < 1e-6, "one right edge");
-        assert!(above.iter().all(|t| t.rect.max_x() <= ring.x), "short of the camera's column");
+        let status = laid.keep_clear.expect("the island and status kept clear");
+        assert!(above.iter().all(|t| !t.rect.intersects(&status)), "clear of the camera's column");
+        // The row, by the keys and under the status, keeps the whole width; the trackpad
+        // beyond it stops short of the status.
+        assert!(above[0].rect.width > area.width * 0.9, "{:?}", above[0].rect);
+        assert!(above[1].rect.max_x() <= ring.x);
     }
 
     #[test]

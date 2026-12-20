@@ -152,6 +152,13 @@ pub struct Arrangement {
     /// The bubbles floating over the glass (core/src/bubbles.rs), at most three.
     #[uniffi(default = [])]
     pub bubbles: Vec<BubbleSpec>,
+    /// The curve slider: how far the arc bends, 0 (flat) to 1; `None` as designed.
+    #[uniffi(default = None)]
+    pub curve: Option<f64>,
+    /// The reach slider: how far across the glass the one-handed sweep goes, 0.5 to 1;
+    /// `None` as designed.
+    #[uniffi(default = None)]
+    pub reach: Option<f64>,
 }
 
 /// A bubble as saved: what it does and where its middle is, as shares (0 to 1) of
@@ -341,6 +348,8 @@ impl Arrangement {
         height: None,
         left_hand: None,
         bubbles: Vec::new(),
+        curve: None,
+        reach: None,
     };
 }
 
@@ -385,6 +394,8 @@ impl From<Arranged> for Arrangement {
                     y: b.at.y,
                 })
                 .collect(),
+            curve: a.curve,
+            reach: a.reach,
         }
     }
 }
@@ -408,6 +419,8 @@ impl From<Arrangement> for Arranged {
             bubbles: std::array::from_fn(|i| {
                 a.bubbles.get(i).map(|b| Bubble { kind: b.kind(), at: Point::new(b.x, b.y) })
             }),
+            curve: a.curve,
+            reach: a.reach,
             tiles: Tiles {
                 above: stack(a.tile_above, &a.then_above),
                 below: stack(a.tile_below, &a.then_below),
@@ -570,6 +583,9 @@ pub struct Picture {
     pub stick: Option<Frame>,
     /// The bubbles floating over the glass.
     pub bubbles: Vec<BubbleView>,
+    /// Glass the app's own controls keep clear of: the island and the status iOS draws by
+    /// the closed Duo's camera. `None` elsewhere.
+    pub keep_clear: Option<Frame>,
     /// The glass the keys may be arranged on (the screen below the top bar).
     pub area: Frame,
     /// The app's menu button, a circle round the camera (on the closed Duo); `None`: the menu
@@ -763,6 +779,7 @@ impl State {
                 trackpad_mode: false,
                 stick: None,
                 bubbles: vec![],
+                keep_clear: None,
                 area: empty,
                 menu_button: None,
                 island: None,
@@ -859,6 +876,7 @@ impl State {
                     }
                 })
                 .collect(),
+            keep_clear: l.keep_clear.map(Frame::from),
             hinge: l.hinge.map(Frame::from),
             handles: self.grab.is_some(),
             gap: arrange::halves_gap(l),
