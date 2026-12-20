@@ -77,6 +77,9 @@ pub enum Output {
     Send(Message),
     /// A small haptic tick (a key went down).
     Haptic,
+    /// Switch to the next quick style (a hold key or button set to [`Action::NextStyle`]).
+    /// The app changes its own arrangement; nothing goes to the computer.
+    NextStyle,
 }
 
 /// The numbers behind the feel.
@@ -572,6 +575,7 @@ impl InputState {
                 return vec![Output::Send(Message::Swipe { fingers: 3, direction }), Output::Haptic];
             }
             Action::Media(key) => return vec![Output::Send(Message::Media { key }), Output::Haptic],
+            Action::NextStyle => return vec![Output::NextStyle, Output::Haptic],
             Action::Key(k) => (k, Modifiers::NONE),
             Action::Chord(k, m) => (k, m),
         };
@@ -682,6 +686,10 @@ impl InputState {
                     Action::Media(key) => {
                         self.fingers.insert(id, Finger::Ignored);
                         return vec![Output::Send(Message::Media { key }), Output::Haptic];
+                    }
+                    Action::NextStyle => {
+                        self.fingers.insert(id, Finger::Ignored);
+                        return vec![Output::NextStyle, Output::Haptic];
                     }
                     Action::Key(k) => (k, Modifiers::NONE),
                     Action::Chord(k, m) => (k, m),
@@ -995,7 +1003,7 @@ mod tests {
         out.into_iter()
             .filter_map(|o| match o {
                 Output::Send(m) => Some(m),
-                Output::Haptic => None,
+                Output::Haptic | Output::NextStyle => None,
             })
             .collect()
     }
@@ -1257,6 +1265,13 @@ mod tests {
         run(&mut s, touch(2, Began, 0.0, 0.0, 0.1, k(KeyId::A)));
         run(&mut s, touch(2, Ended, 0.0, 0.0, 0.15, k(KeyId::A)));
         assert!(run(&mut s, Event::Tick(1.0)).is_empty());
+        // Q held alone: the next keyboard style, for the app; nothing goes to the computer.
+        let mut s = InputState::default();
+        run(&mut s, touch(1, Began, 0.0, 0.0, 0.0, k(KeyId::Q)));
+        let (next, out) = reduce(&s, &Event::Tick(0.5), &layers());
+        s = next;
+        assert_eq!(out, [Output::NextStyle, Output::Haptic]);
+        assert!(run(&mut s, touch(1, Ended, 0.0, 0.0, 0.6, k(KeyId::Q))).is_empty());
         // With no hold keys, W types the moment it goes down, as before.
         let mut s = InputState { holds: Holds::none(), ..InputState::default() };
         assert_eq!(run(&mut s, touch(1, Began, 0.0, 0.0, 0.0, k(KeyId::W))), [key(w, NONE, true)]);

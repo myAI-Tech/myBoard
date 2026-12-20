@@ -125,10 +125,11 @@ struct KeyboardScreen: View {
                     .place(area.rect.insetBy(dx: 6, dy: 6))
             }
             // Tiles' buttons (Touch Bar keys, gesture keys): small caps etched into the glass.
+            // In the Hex style they're hexagons in honeycomb clusters, like the keys.
             ForEach(Array(pic.tiles.flatMap(\.buttons).enumerated()), id: \.offset) { _, b in
-                let shape = RoundedRectangle(cornerRadius: pitch * look.corner)
+                let shape = CapShape(hex: pic.hex, radius: pitch * look.corner)
                 shape.fill(Color.white.opacity(0.05))
-                    .overlay(shape.strokeBorder(Color.white.opacity(0.1), lineWidth: 0.5))
+                    .overlay(shape.stroke(Color.white.opacity(0.1), lineWidth: 0.5))
                     .overlay {
                         // A gesture key: its symbol, big, with its word under it. A Touch Bar
                         // key: its name.
@@ -145,11 +146,11 @@ struct KeyboardScreen: View {
                         .lineLimit(1)
                         .padding(2)
                     }
-                    .place(b.frame.rect)
+                    .place(pic.hex ? Hexagon.around(b.frame.rect.insetBy(dx: 1.5, dy: 1.5)) : b.frame.rect)
             }
             // Each key in its well.
             ForEach(Array(pic.caps.enumerated()), id: \.offset) { _, cap in
-                KeyCap(cap: cap, look: look, pitch: pitch)
+                KeyCap(cap: cap, look: look, pitch: pitch, hex: pic.hex)
             }
             .opacity(pic.trackpadMode ? look.dimmedLayer : 1)
             .animation(.easeOut(duration: 0.15), value: pic.trackpadMode)
@@ -477,18 +478,21 @@ struct KeyboardScreen: View {
 
 /// One key: a well sunk into the glass (the `base` colour, shaded on its inside edge), and the
 /// cap resting in it with its legend, and a lamp on Shift, Sym and Num.
+/// In the Hex style the well and cap are hexagons round the key's frame (`Hexagon.around`).
 private struct KeyCap: View {
     let cap: Cap
     let look: Look
     let pitch: Double
+    var hex = false
 
     var body: some View {
         let rim = pitch * look.gap * 0.4 // how far the well shows round the cap
-        let well = RoundedRectangle(cornerRadius: pitch * look.corner + rim)
+        let frame = hex ? Hexagon.around(cap.frame.rect) : cap.frame.rect
+        let well = CapShape(hex: hex, radius: pitch * look.corner + rim)
         well.fill(Color(look.base).shadow(.inner(color: .black.opacity(0.9), radius: 2, y: 1.5)))
-            .overlay(well.strokeBorder(Color.white.opacity(0.06), lineWidth: 0.5)) // the lip catching light
-            .place(cap.frame.rect.insetBy(dx: -rim, dy: -rim), turned: cap.angle)
-        RoundedRectangle(cornerRadius: pitch * look.corner)
+            .overlay(well.stroke(Color.white.opacity(0.06), lineWidth: 0.5)) // the lip catching light
+            .place(frame.insetBy(dx: -rim, dy: -rim), turned: cap.angle)
+        CapShape(hex: hex, radius: pitch * look.corner)
             .fill(Color(cap.pressed ? look.capPressed : look.cap)
                 .shadow(.inner(color: .white.opacity(cap.pressed ? 0 : 0.07), radius: 0.5, y: 0.5)))
             .overlay(alignment: .topLeading) {
@@ -506,25 +510,72 @@ private struct KeyCap: View {
                     .lineLimit(1)
                     .padding(.horizontal, 3)
             }
-            // A hold key (core/src/holds.rs): a small coloured corner, top right.
-            .overlay {
+            // A hold key (core/src/holds.rs): a small coloured corner, top right (a dot by the
+            // top-right edge on a hexagon, which has no corner there).
+            .overlay(alignment: .topTrailing) {
                 if let hold = cap.hold {
-                    HoldCorner(radius: pitch * look.corner, arm: pitch * 0.16)
-                        .stroke(hold.color, style: StrokeStyle(lineWidth: 2, lineCap: .round))
-                        .padding(1.5)
+                    if hex {
+                        Circle().fill(hold.color).frame(width: 5, height: 5)
+                            .padding(.top, frame.height * 0.3).padding(.trailing, frame.width * 0.14)
+                    } else {
+                        HoldCorner(radius: pitch * look.corner, arm: pitch * 0.16)
+                            .stroke(hold.color, style: StrokeStyle(lineWidth: 2, lineCap: .round))
+                            .padding(1.5)
+                    }
                 }
             }
             // A handle pair (G+H, 1+0) held together: a soft accent, so it's clear they're a combo.
             .overlay {
                 if cap.accent {
-                    RoundedRectangle(cornerRadius: pitch * look.corner)
+                    CapShape(hex: hex, radius: pitch * look.corner)
                         .fill(Color(look.accent).opacity(0.18))
-                        .overlay(RoundedRectangle(cornerRadius: pitch * look.corner)
-                            .strokeBorder(Color(look.accent).opacity(0.7), lineWidth: 1.5))
+                        .overlay(CapShape(hex: hex, radius: pitch * look.corner)
+                            .stroke(Color(look.accent).opacity(0.7), lineWidth: 1.5))
                         .shadow(color: Color(look.accent).opacity(0.5), radius: 6)
                 }
             }
-            .place(cap.frame.rect, turned: cap.angle)
+            .place(frame, turned: cap.angle)
+    }
+}
+
+/// A key's or button's outline: rounded as the theme has it, or a hexagon in the Hex style.
+struct CapShape: Shape {
+    let hex: Bool
+    let radius: CGFloat
+
+    func path(in r: CGRect) -> Path {
+        hex ? Hexagon().path(in: r) : RoundedRectangle(cornerRadius: radius).path(in: r)
+    }
+}
+
+/// A hexagon with a point at the top and bottom, filling its rectangle. Wider than a regular
+/// hexagon (the space bar), it stretches: flat along the top and bottom between the points'
+/// slopes.
+///
+/// The core gives each hex key only the part of its hexagon that's its alone, a row tall
+/// (`Layout.hex` in core/src/layout.rs); `around` is the whole hexagon round that part, its
+/// points reaching a sixth of the part's height above and below.
+struct Hexagon: Shape {
+    func path(in r: CGRect) -> Path {
+        // How far each sloping edge runs across: half a regular hexagon's width at this height.
+        let slope = min(r.width / 2, r.height * sqrt(3) / 4)
+        let (q1, q3) = (r.minY + r.height / 4, r.minY + r.height * 3 / 4)
+        var p = Path()
+        p.move(to: CGPoint(x: r.minX, y: q1))
+        p.addLine(to: CGPoint(x: r.minX + slope, y: r.minY))
+        p.addLine(to: CGPoint(x: r.maxX - slope, y: r.minY))
+        p.addLine(to: CGPoint(x: r.maxX, y: q1))
+        p.addLine(to: CGPoint(x: r.maxX, y: q3))
+        p.addLine(to: CGPoint(x: r.maxX - slope, y: r.maxY))
+        p.addLine(to: CGPoint(x: r.minX + slope, y: r.maxY))
+        p.addLine(to: CGPoint(x: r.minX, y: q3))
+        p.closeSubpath()
+        return p
+    }
+
+    /// The whole hexagon round a hex key's or button's own part.
+    static func around(_ part: CGRect) -> CGRect {
+        part.insetBy(dx: 0, dy: -part.height / 6)
     }
 }
 

@@ -274,22 +274,38 @@ struct ControlCenter: View {
         .buttonStyle(.plain)
     }
 
-    /// Screens: which computer each way of holding the device switches to. Turn the device
-    /// into a position and it switches to the computer chosen for it.
+    /// Screens (Pro): which computer each way of holding the device switches to. Turn the
+    /// device and it swaps computers (KeyboardModel.positionChanged). Every way of holding
+    /// this posture is listed, the one now first, so they can all be set from here.
     private var screens: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            Text("Hold the device this way and it switches to the computer chosen here.")
+        let now = model.position
+        let posture = now.split(separator: ".").first.map(String.init) ?? ""
+        let ways = ["sideways", "sideways-flipped", "upright", "upside-down"].map { "\(posture).\($0)" }
+        let positions = [now] + ways.filter { $0 != now }
+        return VStack(alignment: .leading, spacing: 8) {
+            HStack {
+                Text("Turn to switch computers").font(.headline)
+                Text("PRO").font(.caption2.bold()).padding(.horizontal, 6).padding(.vertical, 2)
+                    .background(Capsule().fill(accent.opacity(0.3)))
+            }
+            Text("Hold the device each way and it switches to the computer chosen for it: sideways for the Mac, upright for the PC, say.")
                 .font(.caption).foregroundStyle(.secondary)
-            Menu {
-                Picker("Computer", selection: Binding(
-                    get: { Positions.computer(for: model.position) },
-                    set: { Positions.set($0, for: model.position); model.connection.useDefault($0) })) {
-                    Text("Don't switch").tag(String?.none)
-                    ForEach(Keychain.computers(), id: \.self) { Text($0).tag(Optional($0)) }
+            ForEach(positions, id: \.self) { position in
+                Menu {
+                    Picker("Computer", selection: Binding(
+                        get: { Positions.computer(for: position) },
+                        set: { name in
+                            Positions.set(name, for: position)
+                            if position == now { model.connection.useDefault(name) }
+                        })) {
+                        Text("Don't switch").tag(String?.none)
+                        ForEach(Keychain.computers(), id: \.self) { Text($0).tag(Optional($0)) }
+                    }
+                } label: {
+                    Pill(symbol: position == now ? "rectangle.2.swap" : "rotate.right",
+                         title: position == now ? "Now: \(Positions.title(position))" : Positions.title(position),
+                         detail: Positions.computer(for: position) ?? "Don't switch")
                 }
-            } label: {
-                Pill(symbol: "rectangle.2.swap", title: "When \(Positions.title(model.position))",
-                     detail: Positions.computer(for: model.position) ?? "Don't switch")
             }
             Button { showPairing = true; close() } label: {
                 Pill(symbol: "desktopcomputer", title: "Computers", detail: "\(Keychain.computers().count) paired")
@@ -324,6 +340,17 @@ struct ControlCenter: View {
                                 a.bubbles.append(newBubble(fingers: c.fingers, mods: c.mods, others: UInt32(a.bubbles.count)))
                             }
                         })
+                    }
+                }
+            }
+            Text("Quick styles").font(.headline).padding(.top, 8)
+            Text("Hold Q to switch to the next of these, in this order. Turn them all off to stop it.")
+                .font(.caption).foregroundStyle(.secondary)
+            LazyVGrid(columns: grid, alignment: .center, spacing: 14) {
+                ForEach(BoardMode.all, id: \.self) { mode in
+                    let on = model.quickStyles.contains(mode)
+                    RoundToggle(title: mode.title, symbol: mode.symbol, on: on, accent: accent) {
+                        if on { model.quickStyles.removeAll { $0 == mode } } else { model.quickStyles.append(mode) }
                     }
                 }
             }

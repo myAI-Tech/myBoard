@@ -48,11 +48,24 @@ final class KeyboardModel {
         }
     }
 
+    /// The styles holding Q goes round ("Next style", core/src/holds.rs), saved by name.
+    /// Never chosen: the core's own (the sweep, Hex, the plain board).
+    var quickStyles: [BoardMode] = [] {
+        didSet {
+            UserDefaults.standard.set(quickStyles.map { "\($0)" }, forKey: "quickStyles")
+            keyboard.setQuickStyles(styles: quickStyles)
+        }
+    }
+
     private init() {
         keyboard = Keyboard(posture: .slab)
         keyboard.setShiftToggles(on: UserDefaults.standard.bool(forKey: "shiftToggles"))
+        if let saved = UserDefaults.standard.stringArray(forKey: "quickStyles") {
+            keyboard.setQuickStyles(styles: saved.compactMap { name in BoardMode.all.first { "\($0)" == name } })
+        }
         look = keyboard.look()
         picture = keyboard.picture()
+        quickStyles = keyboard.quickStyles()
     }
 
     func start() {

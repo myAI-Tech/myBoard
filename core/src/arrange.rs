@@ -127,6 +127,8 @@ pub fn arrange(l: &Layout, area: Rect, board_has_trackpad: bool, a: &Arrangement
         || a.fan == Some(true)
         || (a.mode.is_none() && a.fan.is_none() && l.menu.is_some());
     let arc_hand = (sweep && upright(l, area)).then(|| holding_hand(l, a, area));
+    // Hex: a honeycomb of hexagon keys (`honeycomb`), never fanned.
+    let hex = a.mode == Some(Mode::Hex);
 
     // The island: round the camera, and the keys keep off it.
     let island = l.menu.map(|ring| island(ring, area));
@@ -138,6 +140,8 @@ pub fn arrange(l: &Layout, area: Rect, board_has_trackpad: bool, a: &Arrangement
         //    one hand, where the whole board sits on the right-hand panel).
         let panel_hinge = l.hinge.is_some_and(|h| h.height > h.width) && a.mode != Some(Mode::OneHand);
         let keys = match a.gap {
+            // Hex: the board, joined, re-laid as a honeycomb (sized and moved like any other).
+            _ if hex => honeycomb(&regap(&l.keys, 0.0), l.pitch),
             // (The one-handed sweep is always one block: no gap.)
             Some(gap) if !panel_hinge && arc_hand.is_none() => regap(&l.keys, gap.max(0.0) * l.pitch),
             _ => l.keys.clone(),
@@ -242,7 +246,13 @@ pub fn arrange(l: &Layout, area: Rect, board_has_trackpad: bool, a: &Arrangement
         })
         .filter(|(spot, r)| *spot != Spot::Between || r.width >= pitch)
         .collect();
-    let tiles = tiles::place(&spots, &a.tiles, default, pitch, tiles_keep_off);
+    let mut tiles = tiles::place(&spots, &a.tiles, default, pitch, tiles_keep_off);
+    // Hex: each tile's buttons (media, function keys, gestures) as a honeycomb cluster too.
+    if hex {
+        for t in &mut tiles {
+            t.buttons = tiles::cluster(&t.buttons, t.rect);
+        }
+    }
     let trackpad: Vec<Rect> = tiles.iter().filter(|t| t.tile == Tile::Trackpad).map(|t| t.rect).collect();
 
     // 5. The stick: where it was dragged, else round the camera, else in the free glass.
@@ -273,6 +283,7 @@ pub fn arrange(l: &Layout, area: Rect, board_has_trackpad: bool, a: &Arrangement
         tiles,
         bubbles,
         keep_clear: tiles_keep_off,
+        hex,
         island,
         clear: !keys.iter().any(|k| l.avoided.iter().any(|r| k.rect.intersects(r))),
         pitch,
@@ -492,6 +503,9 @@ pub enum Mode {
     OneHand,
     /// Keys as wide as the screen; hold the space bar (or any tile key) for the trackpad.
     Full,
+    /// Hexagon keys in a honeycomb, each row half a key along from the last (good for
+    /// sliding across letters); sized and moved like Bridge.
+    Hex,
 }
 
 /// One hand: keys stay at least this share of full size.
@@ -507,6 +521,7 @@ fn with_mode(l: &Layout, area: Rect, a: &Arrangement) -> Arrangement {
     let board = l.board;
     match mode {
         Mode::Bridge => Arrangement { gap: Some(0.0), ..*a },
+        Mode::Hex => Arrangement { gap: Some(0.0), fan: None, join_space: None, ..*a },
         Mode::Split => Arrangement { gap: Some(a.gap.filter(|g| *g > 0.5).unwrap_or(SPLIT_GAP)), ..*a },
         Mode::Full => Arrangement {
             gap: Some(0.0),
@@ -571,6 +586,54 @@ fn with_mode(l: &Layout, area: Rect, a: &Arrangement) -> Arrangement {
             }
         }
     }
+}
+
+/// A honeycomb row's height, in key widths: a hexagon `w` across (flat side to flat side) is
+/// `2w/√3` tall, and rows interlock by a quarter of that, so each row is `√3/2 · w` below the
+/// last.
+pub const HEX_ROW: f64 = 0.866_025_403_784_438_6;
+
+/// The keys re-laid as a honeycomb, about where they were. Each row of the board (keys whose
+/// centres sit level) becomes a row of hexagons one `pitch` across, [`HEX_ROW`] · `pitch`
+/// below the row above, centred on the board; a wide key (Shift, the space bar) takes as many
+/// cells as it is keys wide. Rows sit a whole or half cell along, alternately, so they
+/// interlock like a honeycomb.
+///
+/// Each key's rectangle is the part of its hexagon that's its alone: one cell wide, a row
+/// tall. Those tile the glass with no overlap (like bricks), so a touch is always on exactly
+/// one key; the app draws the hexagon round it, its points reaching into the rows above and
+/// below (`Layout::hex`).
+fn honeycomb(keys: &[PlacedKey], pitch: f64) -> Vec<PlacedKey> {
+    let Some(all) = bounds(keys) else { return Vec::new() };
+    // The board's rows, top to bottom: keys sorted by height, a new row wherever the next
+    // key's centre sits more than half a key below the first key of the row.
+    let mut sorted = keys.to_vec();
+    sorted.sort_by(|a, b| a.rect.mid_y().total_cmp(&b.rect.mid_y()).then(a.rect.x.total_cmp(&b.rect.x)));
+    let mut rows: Vec<Vec<PlacedKey>> = Vec::new();
+    for k in sorted {
+        match rows.last_mut() {
+            Some(row) if k.rect.mid_y() - row[0].rect.mid_y() < pitch * 0.5 => row.push(k),
+            _ => rows.push(vec![k]),
+        }
+    }
+    let row_height = pitch * HEX_ROW;
+    let top = all.mid_y() - row_height * rows.len() as f64 / 2.0;
+    let mut out = Vec::with_capacity(keys.len());
+    for (r, mut row) in rows.into_iter().enumerate() {
+        row.sort_by(|a, b| a.rect.x.total_cmp(&b.rect.x));
+        let cells = |k: &PlacedKey| (k.rect.width / pitch).round().max(1.0);
+        let across: f64 = row.iter().map(cells).sum::<f64>() * pitch;
+        // Centred, then snapped so odd rows sit half a cell along from even ones.
+        let half = if r % 2 == 1 { pitch / 2.0 } else { 0.0 };
+        let mut x = ((all.mid_x() - across / 2.0 - half) / pitch).round() * pitch + half;
+        let y = top + r as f64 * row_height;
+        for k in row {
+            let w = cells(&k) * pitch;
+            out.push(PlacedKey { rect: Rect::new(x, y, w, row_height), angle: 0.0, ..k });
+            x += w;
+        }
+    }
+    out
 }
 
 /// The bigger part of `r` on either side of an upright hinge.
@@ -735,6 +798,50 @@ mod tests {
         }
         // The halves mirror: the left leans one way, the right the other.
         assert!(key(KeyId::C).angle * key(KeyId::M).angle < 0.0);
+    }
+
+    #[test]
+    fn hex_lays_every_key_in_an_interlocking_honeycomb_that_scales_and_moves() {
+        for (l, area) in [slab(), duo_open()] {
+            let hex = arrange(&l, area, true, &Arrangement { mode: Some(Mode::Hex), ..Arrangement::default() });
+            assert!(hex.hex && !l.hex, "only Hex draws hexagons");
+            // Every key is there, flat, and no two overlap: a touch is on one key only.
+            assert_eq!(hex.keys.len(), l.keys.len());
+            for (i, a) in hex.keys.iter().enumerate() {
+                assert_eq!(a.angle, 0.0);
+                for b in &hex.keys[i + 1..] {
+                    let inner = a.rect.inset(0.01, 0.01);
+                    assert!(!inner.intersects(&b.rect), "{:?} overlaps {:?}", a.key, b.key);
+                }
+                let centre = Point::new(a.rect.mid_x(), a.rect.mid_y());
+                assert_eq!(hex.zone_at(centre), crate::layout::Zone::Key(a.key));
+            }
+            // Rows are a honeycomb row apart, and each sits half a key along from the last.
+            let [q, a, z] =
+                [KeyId::Q, KeyId::A, KeyId::Z].map(|id| hex.keys.iter().find(|k| k.key == id).unwrap().rect);
+            let w = q.width;
+            assert!(((a.y - q.y) - w * HEX_ROW).abs() < 1e-6, "rows interlock");
+            let along = |x: f64| ((x / w).rem_euclid(1.0) * 2.0).round() / 2.0 % 1.0;
+            assert!((along(a.x - q.x) - 0.5).abs() < 1e-6, "A is half a key along from Q");
+            assert!((along(z.x - a.x) - 0.5).abs() < 1e-6, "Z is half a key along from A");
+            // Smaller and moved like any board, and kept on the glass.
+            let small = Arrangement { mode: Some(Mode::Hex), scale: 0.7, dx: -40.0, ..Arrangement::default() };
+            let moved = arrange(&l, area, true, &small);
+            assert!(moved.board.width < hex.board.width * 0.75);
+            assert!(moved.board.mid_x() < hex.board.mid_x());
+            assert!(area.contains(Point::new(moved.board.x, moved.board.y)));
+        }
+        // The rows of buttons become honeycomb clusters: in their tile, none overlapping.
+        let (l, area) = slab();
+        let tiles = Tiles::default().with(Spot::Above, Some(Tile::Media));
+        let hex = arrange(&l, area, true, &Arrangement { mode: Some(Mode::Hex), tiles, ..Arrangement::default() });
+        let media = hex.tiles.iter().find(|t| t.tile == Tile::Media).expect("the media row");
+        assert!(!media.buttons.is_empty());
+        for (i, b) in media.buttons.iter().enumerate() {
+            assert!(media.rect.inset(-0.01, -0.01).contains(Point::new(b.rect.x, b.rect.y)));
+            assert!(media.buttons[i + 1..].iter().all(|o| !b.rect.inset(0.01, 0.01).intersects(&o.rect)));
+            assert!((b.rect.height - b.rect.width * HEX_ROW).abs() < 1e-6, "a hexagon's own part");
+        }
     }
 
     #[test]
@@ -1128,7 +1235,9 @@ mod odd_sizes {
                     let l = layout::layout(lib.board(name).unwrap(), &screen, &camera);
                     for area in [Rect::new(0.0, 54.0, w, h - 54.0), Rect::new(0.0, 0.0, w, h), Rect::default()] {
                         for fan in [None, Some(true)] {
-                            for mode in [None, Some(Mode::Full), Some(Mode::OneHand), Some(Mode::Split)] {
+                            for mode in
+                                [None, Some(Mode::Full), Some(Mode::OneHand), Some(Mode::Split), Some(Mode::Hex)]
+                            {
                                 let stretched = Arrangement {
                                     fan,
                                     mode,
