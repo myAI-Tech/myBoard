@@ -70,9 +70,6 @@ pub struct Arrangement {
     /// Which thumb One hand fans round, upright: `None` is the camera's side (the hand that
     /// holds the phone there), or the right if there's no camera to go by.
     pub hand: Option<Side>,
-    /// Where the island was dragged to (its middle), as shares (0 to 1) of the usable area;
-    /// `None` keeps it round the camera.
-    pub island_at: Option<Point>,
 }
 
 impl Default for Arrangement {
@@ -92,7 +89,6 @@ impl Default for Arrangement {
             stick: None,
             stick_at: None,
             hand: None,
-            island_at: None,
         }
     }
 }
@@ -118,9 +114,8 @@ pub fn arrange(l: &Layout, area: Rect, board_has_trackpad: bool, a: &Arrangement
         || (a.mode.is_none() && a.fan.is_none() && l.menu.is_some());
     let arc_hand = (sweep && upright(l, area)).then(|| holding_hand(l, a, area));
 
-    // The island: round the camera, or where it was dragged. Keys keep off it round the
-    // camera; dragged, it floats over whatever is there.
-    let island = l.menu.map(|ring| island(ring, area, a.island_at));
+    // The island: round the camera, and the keys keep off it.
+    let island = l.menu.map(|ring| island(ring, area));
 
     // Steps 1 to 3 place the keys on `area`; done again on the glass beside the menu ring
     // (the closed Duo's camera) if they'd land on it, as Full screen and the arc can.
@@ -187,8 +182,7 @@ pub fn arrange(l: &Layout, area: Rect, board_has_trackpad: bool, a: &Arrangement
             None => moved,
         }
     };
-    let docked = island.filter(|_| a.island_at.is_none());
-    let keep_off = docked.or(l.menu).map(|m| m.inset(-pitch * 0.2, -pitch * 0.2));
+    let keep_off = island.or(l.menu).map(|m| m.inset(-pitch * 0.2, -pitch * 0.2));
     // Tiles also keep off the column under a camera at the top: iOS puts the closed Duo's
     // clock, battery and Wi-Fi there while the status bar shows.
     let status = l
@@ -263,19 +257,13 @@ const STATUS_UNDER_CAMERA: f64 = 3.0;
 const ISLAND_LONG: f64 = 2.6;
 
 /// The island round the camera's `ring`: as tall as the ring, reaching from it towards the
-/// middle of the glass (like the Dynamic Island round the iPhone's camera). Dragged, it is
-/// centred at `at` (shares of `area`), still wholly on the glass.
-fn island(ring: Rect, area: Rect, at: Option<Point>) -> Rect {
+/// middle of the glass (like the Dynamic Island round the iPhone's camera). It keeps the
+/// ring's height and place even where the ring runs off the glass; only its length is kept on.
+fn island(ring: Rect, area: Rect) -> Rect {
     let (w, h) = ((ring.height * ISLAND_LONG).min(area.width), ring.height.min(area.height));
     // (max then min, not clamp: clamp stops the app on a NaN.)
-    let on_glass =
-        |x: f64, y: f64| Rect::new(x.min(area.max_x() - w).max(area.x), y.min(area.max_y() - h).max(area.y), w, h);
-    match at {
-        Some(f) => on_glass(area.x + f.x * area.width - w / 2.0, area.y + f.y * area.height - h / 2.0),
-        // Round the camera it keeps the ring's height, even where the ring runs off the glass.
-        None if ring.mid_x() > area.mid_x() => Rect::new(on_glass(ring.max_x() - w, ring.y).x, ring.y, w, h),
-        None => Rect::new(on_glass(ring.x, ring.y).x, ring.y, w, h),
-    }
+    let x = if ring.mid_x() > area.mid_x() { ring.max_x() - w } else { ring.x };
+    Rect::new(x.min(area.max_x() - w).max(area.x), ring.y, w, h)
 }
 
 /// Held upright with no hinge across the glass: where One hand is the one-handed arc.
@@ -900,19 +888,13 @@ mod tests {
     }
 
     #[test]
-    fn the_island_wraps_the_camera_and_can_be_dragged_anywhere() {
+    fn the_island_wraps_the_camera() {
         let (l, area) = closed_upright();
         let ring = l.menu.expect("a ring round the camera");
         let home = arrange(&l, area, true, &Arrangement::default()).island.expect("an island");
         // Round the camera, as tall as its ring, reaching towards the middle.
         assert!(home.contains_rect(&ring.inset(0.5, 0.5)));
         assert!(home.width > ring.width * 2.0 && home.mid_x() < ring.mid_x());
-        // Dragged to the middle: centred there, on the glass; dragged off the edge: kept on.
-        let mid = Arrangement { island_at: Some(Point::new(0.5, 0.5)), ..Arrangement::default() };
-        let moved = arrange(&l, area, true, &mid).island.unwrap();
-        assert!((moved.mid_x() - 270.0).abs() < 1e-6 && (moved.mid_y() - 360.0).abs() < 1e-6);
-        let off = Arrangement { island_at: Some(Point::new(1.5, -1.0)), ..Arrangement::default() };
-        assert!(area.contains_rect(&arrange(&l, area, true, &off).island.unwrap()));
         // No camera ring, no island.
         let (open, open_area) = duo_open();
         assert!(arrange(&open, open_area, true, &Arrangement::default()).island.is_none());

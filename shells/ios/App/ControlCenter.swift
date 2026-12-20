@@ -132,11 +132,6 @@ struct ControlCenter: View {
                 Pill(symbol: "app.badge", title: "App icon",
                      detail: AppIcons.all.first { $0.name == AppIcons.current }?.title ?? "")
             }
-            if model.picture.island != nil, !model.picture.islandDocked {
-                Button { model.arrange(with: { $0.islandX = nil; $0.islandY = nil }); close() } label: {
-                    Pill(symbol: "arrow.uturn.backward", title: "Put the island back", detail: "By the camera")
-                }
-            }
         }
         .buttonStyle(.plain)
     }

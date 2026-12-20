@@ -124,7 +124,7 @@ pub struct Layout {
     pub menu: Option<Rect>,
     /// The island: on boards with the menu round the camera, a capsule wrapping the camera
     /// and reaching out across the glass, like the Dynamic Island. It shows the connection
-    /// at a glance, opens into the controls, and can be dragged anywhere. Set by
+    /// at a glance, and opens into the controls. It stays by the camera. Set by
     /// [`crate::arrange::arrange`]; `None` until then.
     pub island: Option<Rect>,
     /// What fills the free glass (once arranged; see [`crate::tiles`]). The trackpad tiles'

@@ -36,9 +36,8 @@ enum Arrangements {
         /// The board's mode, by name ("split").
         var mode: String?
         var height: Double?
-        /// One hand's thumb (left `true`), and where the island was dragged.
+        /// One hand's thumb (left `true`).
         var leftHand: Bool?
-        var islandX, islandY: Double?
     }
 
     /// One arrangement per posture and orientation: sideways and upright are set up apart.
@@ -58,7 +57,7 @@ enum Arrangements {
                            thenLeft: then(s.then?["left"]), thenRight: then(s.then?["right"]),
                            thenBetween: then(s.then?["between"]),
                            mode: BoardMode.all.first { "\($0)" == s.mode }, height: s.height,
-                           leftHand: s.leftHand, islandX: s.islandX, islandY: s.islandY)
+                           leftHand: s.leftHand)
     }
 
     /// `nil` forgets it: the board goes back to how its file has it.
@@ -73,7 +72,7 @@ enum Arrangements {
                              ("right", a.thenRight), ("between", a.thenBetween)]
                           .reduce(into: [String: [String]]()) { d, p in if !p.1.isEmpty { d[p.0] = p.1.map(\.name) } },
                       mode: a.mode.map { "\($0)" }, height: a.height,
-                      leftHand: a.leftHand, islandX: a.islandX, islandY: a.islandY)
+                      leftHand: a.leftHand)
         UserDefaults.standard.set(try? JSONEncoder().encode(s), forKey: key(p, wide))
     }
 
