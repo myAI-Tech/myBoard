@@ -39,6 +39,7 @@ pub mod face;
 pub mod geometry;
 pub mod gestures;
 pub mod handles;
+pub mod holds;
 pub mod input;
 pub mod keys;
 pub mod layout;
