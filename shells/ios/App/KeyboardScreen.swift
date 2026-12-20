@@ -157,6 +157,21 @@ struct KeyboardScreen: View {
                 Circle().strokeBorder(Color(red: 0.86, green: 0.1, blue: 0.12), lineWidth: 4)
                     .place(stick.rect)
             }
+            // The bubbles (core/src/bubbles.rs), like AssistiveTouch: a dark glass disc with a
+            // soft ring, the finger count or the modifiers' symbols on it, lit while locked.
+            ForEach(Array(pic.bubbles.enumerated()), id: \.offset) { _, b in
+                Circle().fill(b.lit ? Color(look.accent) : Color.black.opacity(0.55))
+                    .overlay(Circle().strokeBorder(.white.opacity(0.35), lineWidth: 1.5))
+                    .overlay {
+                        VStack(spacing: 0) {
+                            if b.fingers { Image(systemName: "hand.raised.fingers.spread").font(.system(size: pitch * 0.22)) }
+                            Text(b.label).font(.system(size: pitch * (b.fingers ? 0.26 : 0.32), weight: .semibold))
+                        }
+                        .foregroundStyle(b.lit ? .black : .white)
+                    }
+                    .shadow(color: .black.opacity(0.4), radius: 6, y: 2)
+                    .place(b.frame.rect)
+            }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity) // the whole screen (see `place`)
         .allowsHitTesting(false)

@@ -11,6 +11,7 @@
 
 use crate::{Event, Frame};
 use myboard_core::arrange::{self, Arrangement as Arranged, Mode as ArrangeMode};
+use myboard_core::bubbles::{Bubble, BubbleKind};
 use myboard_core::dsl::{Board, Library, Posture as CorePosture, ReserveArea, Side};
 use myboard_core::face;
 use myboard_core::geometry::{Point, Rect, Size};
@@ -148,6 +149,56 @@ pub struct Arrangement {
     /// camera's side.
     #[uniffi(default = None)]
     pub left_hand: Option<bool>,
+    /// The bubbles floating over the glass (core/src/bubbles.rs), at most three.
+    #[uniffi(default = [])]
+    pub bubbles: Vec<BubbleSpec>,
+}
+
+/// A bubble as saved: what it does and where its middle is, as shares (0 to 1) of
+/// `Picture.area` across and down. `mods` is the modifiers' bits (1 Ctrl, 2 Shift, 4 Alt,
+/// 8 Cmd), for a modifier bubble; a Fingers bubble has `fingers` true and `mods` 0.
+#[derive(Debug, Clone, Copy, PartialEq, uniffi::Record)]
+pub struct BubbleSpec {
+    pub fingers: bool,
+    pub mods: u8,
+    pub x: f64,
+    pub y: f64,
+}
+
+impl BubbleSpec {
+    fn kind(self) -> BubbleKind {
+        if self.fingers {
+            BubbleKind::Fingers
+        } else {
+            BubbleKind::Mods(Modifiers::from_bits(self.mods).unwrap_or(Modifiers::NONE))
+        }
+    }
+}
+
+/// A bubble on screen: where, a word for it ("ctrl alt", "3"), and whether it's lit (its
+/// keys locked on, or held).
+#[derive(Debug, Clone, PartialEq, uniffi::Record)]
+pub struct BubbleView {
+    pub frame: Frame,
+    pub fingers: bool,
+    pub label: String,
+    pub lit: bool,
+}
+
+/// The modifiers' symbols in the Mac's order, for a bubble's face ("⌃⌥").
+fn mods_word(m: Modifiers) -> String {
+    [(Modifiers::CONTROL, "⌃"), (Modifiers::OPTION, "⌥"), (Modifiers::SHIFT, "⇧"), (Modifiers::COMMAND, "⌘")]
+        .iter()
+        .filter(|(b, _)| m.contains(*b))
+        .map(|(_, s)| *s)
+        .collect()
+}
+
+/// A new bubble, placed down the side of the glass after the others.
+#[uniffi::export]
+pub fn new_bubble(fingers: bool, mods: u8, others: u32) -> BubbleSpec {
+    let at = myboard_core::bubbles::new_spot(others as usize);
+    BubbleSpec { fingers, mods, x: at.x, y: at.y }
 }
 
 /// The board's four modes (`arrange.rs` `Mode`).
@@ -289,6 +340,7 @@ impl Arrangement {
         mode: None,
         height: None,
         left_hand: None,
+        bubbles: Vec::new(),
     };
 }
 
@@ -319,6 +371,20 @@ impl From<Arranged> for Arrangement {
             mode: a.mode.map(BoardMode::from),
             height: a.height,
             left_hand: a.hand.map(|s| s == Side::Left),
+            bubbles: a
+                .bubbles
+                .iter()
+                .flatten()
+                .map(|b| BubbleSpec {
+                    fingers: b.kind == BubbleKind::Fingers,
+                    mods: match b.kind {
+                        BubbleKind::Mods(m) => m.bits(),
+                        BubbleKind::Fingers => 0,
+                    },
+                    x: b.at.x,
+                    y: b.at.y,
+                })
+                .collect(),
         }
     }
 }
@@ -339,6 +405,9 @@ impl From<Arrangement> for Arranged {
             mode: a.mode.map(ArrangeMode::from),
             height: a.height,
             hand: a.left_hand.map(|left| if left { Side::Left } else { Side::Right }),
+            bubbles: std::array::from_fn(|i| {
+                a.bubbles.get(i).map(|b| Bubble { kind: b.kind(), at: Point::new(b.x, b.y) })
+            }),
             tiles: Tiles {
                 above: stack(a.tile_above, &a.then_above),
                 below: stack(a.tile_below, &a.then_below),
@@ -499,6 +568,8 @@ pub struct Picture {
     pub trackpad_mode: bool,
     /// The pointing stick: draw a red ring just filling this square (round the camera).
     pub stick: Option<Frame>,
+    /// The bubbles floating over the glass.
+    pub bubbles: Vec<BubbleView>,
     /// The glass the keys may be arranged on (the screen below the top bar).
     pub area: Frame,
     /// The app's menu button, a circle round the camera (on the closed Duo); `None`: the menu
@@ -543,6 +614,9 @@ struct Shown {
     caps_lock: bool,
     sym: bool,
     num: bool,
+    /// The Fingers bubble's count, and the modifiers locked on by a bubble.
+    bubble_fingers: u8,
+    latched: Modifiers,
 }
 
 impl Shown {
@@ -554,6 +628,8 @@ impl Shown {
             caps_lock: s.caps_lock,
             sym: s.sym,
             num: s.num,
+            bubble_fingers: s.bubble_fingers,
+            latched: s.latched,
         }
     }
 }
@@ -686,6 +762,7 @@ impl State {
                 gap: None,
                 trackpad_mode: false,
                 stick: None,
+                bubbles: vec![],
                 area: empty,
                 menu_button: None,
                 island: None,
@@ -756,6 +833,28 @@ impl State {
                 let r = s.ring;
                 Frame { x: s.centre.x - r, y: s.centre.y - r, width: 2.0 * r, height: 2.0 * r }
             }),
+            bubbles: l
+                .bubbles
+                .iter()
+                .map(|b| {
+                    let r = b.radius;
+                    let frame = Frame { x: b.centre.x - r, y: b.centre.y - r, width: 2.0 * r, height: 2.0 * r };
+                    match b.kind {
+                        BubbleKind::Fingers => BubbleView {
+                            frame,
+                            fingers: true,
+                            label: self.input.bubble_fingers.to_string(),
+                            lit: false,
+                        },
+                        BubbleKind::Mods(m) => BubbleView {
+                            frame,
+                            fingers: false,
+                            label: mods_word(m),
+                            lit: self.input.latched.contains(m),
+                        },
+                    }
+                })
+                .collect(),
             hinge: l.hinge.map(Frame::from),
             handles: self.grab.is_some(),
             gap: arrange::halves_gap(l),
@@ -1067,6 +1166,23 @@ mod tests {
         assert_eq!(corner("a"), None);
         let legend = hold_legend();
         assert!(legend.iter().any(|l| l.key == "sym" && l.does == "Emoji" && l.colour == HoldColour::System));
+    }
+
+    #[test]
+    fn bubbles_are_saved_with_the_arrangement_and_drawn_where_they_were_put() {
+        let k = phone();
+        let ctrl_alt = new_bubble(false, 1 | 4, 0);
+        let fingers = new_bubble(true, 0, 1);
+        let a = Arrangement { bubbles: vec![ctrl_alt, fingers], ..Arrangement::DESIGNED };
+        k.set_arrangement(Posture::Slab, Some(a));
+        assert_eq!(k.arrangement(Posture::Slab).map(|a| a.bubbles), Some(vec![ctrl_alt, fingers]));
+        let pic = k.picture();
+        let words: Vec<&str> = pic.bubbles.iter().map(|b| b.label.as_str()).collect();
+        assert_eq!(words, ["⌃⌥", "3"]);
+        let area = pic.area;
+        let mid = |f: &Frame| (f.x + f.width / 2.0, f.y + f.height / 2.0);
+        let (x, _) = mid(&pic.bubbles[0].frame);
+        assert!((x - (area.x + ctrl_alt.x * area.width)).abs() < 1.0, "where it was put");
     }
 
     #[test]

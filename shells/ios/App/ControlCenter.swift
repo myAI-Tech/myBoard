@@ -296,12 +296,37 @@ struct ControlCenter: View {
         .buttonStyle(.plain)
     }
 
-    /// Pro: what's coming in the one-time unlock. Nothing here is for sale yet.
+    /// The bubbles you can float over the glass (core/src/bubbles.rs): a finger count for
+    /// swipes, and held modifiers. Up to three at once; drag them in Arrange.
+    private static let bubbleChoices: [(title: String, symbol: String, fingers: Bool, mods: UInt8)] = [
+        ("Fingers", "hand.raised.fingers.spread", true, 0),
+        ("⇧ Shift", "shift", false, 2),
+        ("⌃⌥ Ctrl Alt", "control", false, 1 | 4),
+        ("⌘ Cmd", "command", false, 8),
+    ]
+
+    /// Pro: the bubbles (free while in testing), and what's coming in the one-time unlock.
     private var pro: some View {
         VStack(alignment: .leading, spacing: 8) {
-            Text("Coming with Pro").font(.headline)
-            let items = [("circle.grid.2x1.fill", "Modifier bubbles", "Hold Ctrl+Alt, or a finger count for swipes"),
-                         ("hand.tap", "Hold keys", "Your own command on a held key, colour-coded"),
+            Text("Bubbles").font(.headline)
+            Text("Hold a bubble and tap a key, or tap it to lock its keys on. Hold Fingers and swipe with another finger to swipe with that many; slide on it to change the count. Drag them in Arrange.")
+                .font(.caption).foregroundStyle(.secondary)
+            LazyVGrid(columns: grid, alignment: .center, spacing: 14) {
+                ForEach(Self.bubbleChoices.indices, id: \.self) { i in
+                    let c = Self.bubbleChoices[i]
+                    let bubbles = model.arrangement.bubbles
+                    let at = bubbles.firstIndex { $0.fingers == c.fingers && $0.mods == c.mods }
+                    RoundToggle(title: c.title, symbol: c.symbol, on: at != nil, accent: accent) {
+                        model.arrange(with: { a in
+                            if let at { a.bubbles.remove(at: at) } else if a.bubbles.count < 3 {
+                                a.bubbles.append(newBubble(fingers: c.fingers, mods: c.mods, others: UInt32(a.bubbles.count)))
+                            }
+                        })
+                    }
+                }
+            }
+            Text("Coming with Pro").font(.headline).padding(.top, 8)
+            let items = [("hand.tap", "Hold keys", "Your own command on a held key, colour-coded"),
                          ("square.grid.3x3.square", "Free-form pieces", "Put tiles anywhere on the glass"),
                          ("command", "Chords", "Your own combinations, one tap each")]
             ForEach(items.indices, id: \.self) { i in

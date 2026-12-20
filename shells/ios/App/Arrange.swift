@@ -38,6 +38,14 @@ enum Arrangements {
         var height: Double?
         /// One hand's thumb (left `true`).
         var leftHand: Bool?
+        /// The bubbles: what each does and where it is.
+        var bubbles: [SavedBubble]?
+    }
+
+    private struct SavedBubble: Codable {
+        var fingers: Bool
+        var mods: UInt8
+        var x, y: Double
     }
 
     /// One arrangement per posture and orientation: sideways and upright are set up apart.
@@ -57,7 +65,8 @@ enum Arrangements {
                            thenLeft: then(s.then?["left"]), thenRight: then(s.then?["right"]),
                            thenBetween: then(s.then?["between"]),
                            mode: BoardMode.all.first { "\($0)" == s.mode }, height: s.height,
-                           leftHand: s.leftHand)
+                           leftHand: s.leftHand,
+                           bubbles: (s.bubbles ?? []).map { BubbleSpec(fingers: $0.fingers, mods: $0.mods, x: $0.x, y: $0.y) })
     }
 
     /// `nil` forgets it: the board goes back to how its file has it.
@@ -72,7 +81,8 @@ enum Arrangements {
                              ("right", a.thenRight), ("between", a.thenBetween)]
                           .reduce(into: [String: [String]]()) { d, p in if !p.1.isEmpty { d[p.0] = p.1.map(\.name) } },
                       mode: a.mode.map { "\($0)" }, height: a.height,
-                      leftHand: a.leftHand)
+                      leftHand: a.leftHand,
+                      bubbles: a.bubbles.map { SavedBubble(fingers: $0.fingers, mods: $0.mods, x: $0.x, y: $0.y) })
         UserDefaults.standard.set(try? JSONEncoder().encode(s), forKey: key(p, wide))
     }
 
@@ -338,6 +348,8 @@ struct ArrangeSurface: UIViewRepresentable {
         private var active = 0
         /// This drag began on the stick: it moves the stick, not the board.
         private var draggingStick = false
+        /// This drag began on a bubble (its index): it moves that bubble.
+        private var draggingBubble: Int?
 
         init(model: KeyboardModel) { self.model = model }
 
@@ -347,9 +359,26 @@ struct ArrangeSurface: UIViewRepresentable {
 
         @objc func pan(_ g: UIPanGestureRecognizer) {
             let at = g.location(in: g.view)
-            if g.state == .began, active == 0, let stick = model.picture.stick?.rect,
+            if g.state == .began, active == 0,
+               let i = model.picture.bubbles.firstIndex(where: { $0.frame.rect.insetBy(dx: -8, dy: -8).contains(at) }) {
+                draggingBubble = i
+            } else if g.state == .began, active == 0, let stick = model.picture.stick?.rect,
                stick.insetBy(dx: -12, dy: -12).contains(at) {
                 draggingStick = true
+            }
+            if let i = draggingBubble {
+                if [.began, .changed].contains(g.state) {
+                    // Saved as shares of the glass, like the stick.
+                    let area = model.picture.area.rect
+                    guard area.width > 0, area.height > 0, i < model.arrangement.bubbles.count else { return }
+                    model.arrange(with: {
+                        $0.bubbles[i].x = (at.x - area.minX) / area.width
+                        $0.bubbles[i].y = (at.y - area.minY) / area.height
+                    })
+                } else {
+                    draggingBubble = nil
+                }
+                return
             }
             if draggingStick {
                 if [.began, .changed].contains(g.state) {
@@ -368,7 +397,7 @@ struct ArrangeSurface: UIViewRepresentable {
         }
 
         @objc func pinch(_ g: UIPinchGestureRecognizer) {
-            if draggingStick { return }
+            if draggingStick || draggingBubble != nil { return }
             follow(g.state) { self.zoom = g.scale }
         }
 

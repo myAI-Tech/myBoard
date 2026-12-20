@@ -26,12 +26,13 @@
 //!
 //! Ported from Duo Keys' `InputModes.swift`.
 
+use crate::bubbles::{BubbleKind, FEWEST_FINGERS, MOST_FINGERS};
 use crate::dsl::{LayerName, Layers};
 use crate::geometry::Point;
 use crate::holds::{HOLD_ACTION, Holds};
 use crate::keys::{KeyId, Modifiers};
 use crate::layout::Zone;
-use crate::protocol::{Message, MouseButton};
+use crate::protocol::{Direction, Message, MouseButton};
 use crate::rearpad::Thumbs;
 use crate::theme::Feel;
 use crate::tiles::Action;
@@ -176,6 +177,12 @@ enum Finger {
     TileKey { usage: u16, mods: Modifiers, down_at: f64, start: Point, last: Point },
     /// Holding a click button (drags when it moves).
     ClickButton { button: MouseButton, last: Point },
+    /// Holding a bubble (`crate::bubbles`). `anchor` is where the held finger last changed
+    /// the Fingers bubble's count, so sliding it on changes it again.
+    Bubble { kind: BubbleKind, down_at: f64, start: Point, anchor: Point },
+    /// Another finger while the Fingers bubble is held: it swipes as that many fingers, once
+    /// (`done`), or scrolls with two.
+    Swiping { start: Point, last: Point, done: bool },
     /// Ignored until it lifts.
     Ignored,
 }
@@ -208,6 +215,10 @@ pub struct InputState {
     gesture_fingers: usize,
     /// Keys that do something else held a moment alone (Sym: emoji).
     pub holds: Holds,
+    /// Modifiers locked on by a tap on a bubble, until the next tap.
+    pub latched: Modifiers,
+    /// How many fingers the Fingers bubble makes another finger count as.
+    pub bubble_fingers: u8,
 }
 
 impl Default for InputState {
@@ -233,6 +244,8 @@ impl InputState {
             last_pointer_time: 0.0,
             gesture_fingers: 0,
             holds: Holds::builtin(),
+            latched: Modifiers::NONE,
+            bubble_fingers: 3,
         }
     }
 
@@ -244,10 +257,16 @@ impl InputState {
     pub fn modifiers(&self) -> Modifiers {
         let held = self.fingers.values().filter_map(|f| match f {
             Finger::Key { key, .. } => key.modifier(),
+            Finger::Bubble { kind: BubbleKind::Mods(m), .. } => Some(*m),
             _ => None,
         });
         let caps = (self.caps_lock || self.shift_once).then_some(Modifiers::SHIFT);
-        held.chain(caps).fold(Modifiers::NONE, Modifiers::union)
+        held.chain(caps).fold(self.latched, Modifiers::union)
+    }
+
+    /// The Fingers bubble is being held.
+    fn fingers_bubble_held(&self) -> bool {
+        self.fingers.values().any(|f| matches!(f, Finger::Bubble { kind: BubbleKind::Fingers, .. }))
     }
 
     /// The layer showing: `None` for plain letters, or Sym / Num (Num wins if both are on).
@@ -395,6 +414,11 @@ fn partner(k: KeyId) -> Option<KeyId> {
         _ => None,
     }
 }
+
+/// How far (in drag thresholds) a finger slides on the Fingers bubble to change its count by
+/// one, and how far another finger goes before it's a swipe.
+const SCRUB_STEPS: f64 = 3.0;
+const SWIPE_TRAVEL: f64 = 4.0;
 
 /// A waiting handle key held this long (seconds) is typed: longer than a pair takes to become
 /// handles (`handles::HOLD`), so only a key held alone gets there.
@@ -623,7 +647,16 @@ impl InputState {
     }
 
     fn begin(&mut self, id: u32, p: Point, t: f64, zone: Zone, layers: &Layers) -> Vec<Output> {
+        // With the Fingers bubble held, any other finger is a swipe of that many fingers.
+        if self.fingers_bubble_held() && !matches!(zone, Zone::Bubble(_)) {
+            self.fingers.insert(id, Finger::Swiping { start: p, last: p, done: false });
+            return Vec::new();
+        }
         match zone {
+            Zone::Bubble(kind) => {
+                self.fingers.insert(id, Finger::Bubble { kind, down_at: t, start: p, anchor: p });
+                return vec![Output::Haptic];
+            }
             Zone::LeftClick | Zone::RightClick => {
                 let button = if zone == Zone::LeftClick { MouseButton::Left } else { MouseButton::Right };
                 self.fingers.insert(id, Finger::ClickButton { button, last: p });
@@ -717,6 +750,42 @@ impl InputState {
         let threshold = self.tuning.drag_threshold;
         let Some(finger) = self.fingers.get(&id).copied() else { return Vec::new() };
         match finger {
+            // Sliding a finger held on the Fingers bubble up or down changes its count.
+            Finger::Bubble { kind: BubbleKind::Fingers, down_at, start, anchor } => {
+                let step = threshold * SCRUB_STEPS;
+                let rise = anchor.y - p.y;
+                if rise.abs() < step {
+                    return Vec::new();
+                }
+                let n = i16::from(self.bubble_fingers) + if rise > 0.0 { 1 } else { -1 };
+                self.bubble_fingers = n.clamp(i16::from(FEWEST_FINGERS), i16::from(MOST_FINGERS)) as u8;
+                self.fingers.insert(id, Finger::Bubble { kind: BubbleKind::Fingers, down_at, start, anchor: p });
+                vec![Output::Haptic]
+            }
+            Finger::Bubble { .. } => Vec::new(),
+            Finger::Swiping { start, last, done } => {
+                self.fingers.insert(id, Finger::Swiping { start, last: p, done });
+                if self.bubble_fingers <= 2 {
+                    // Two fingers scroll, as on the trackpad.
+                    return vec![Output::Send(Message::Scroll {
+                        dx: (p.x - last.x) as f32,
+                        dy: (p.y - last.y) as f32,
+                    })];
+                }
+                let (dx, dy) = (p.x - start.x, p.y - start.y);
+                if done || dx.hypot(dy) < threshold * SWIPE_TRAVEL {
+                    return Vec::new();
+                }
+                // The way the finger went, along whichever way it went furthest.
+                let direction = match (dx.abs() > dy.abs(), dx > 0.0, dy > 0.0) {
+                    (true, true, _) => Direction::Right,
+                    (true, false, _) => Direction::Left,
+                    (false, _, true) => Direction::Down,
+                    (false, _, false) => Direction::Up,
+                };
+                self.fingers.insert(id, Finger::Swiping { start, last: p, done: true });
+                vec![Output::Send(Message::Swipe { fingers: self.bubble_fingers, direction }), Output::Haptic]
+            }
             Finger::Pending { start, .. } => {
                 if p.distance(start) <= threshold {
                     return Vec::new();
@@ -806,6 +875,14 @@ impl InputState {
     fn end(&mut self, id: u32, t: f64, cancelled: bool, layers: &Layers) -> Vec<Output> {
         let Some(finger) = self.fingers.remove(&id) else { return Vec::new() };
         match finger {
+            // A quick tap on a modifier bubble locks its keys on, or unlocks them.
+            Finger::Bubble { kind: BubbleKind::Mods(m), down_at, .. }
+                if !cancelled && t - down_at < self.tuning.tap_time =>
+            {
+                self.latched = if self.latched.contains(m) { self.latched.without(m) } else { self.latched | m };
+                vec![Output::Haptic]
+            }
+            Finger::Bubble { .. } | Finger::Swiping { .. } => Vec::new(),
             Finger::Key { key, .. } if key.is_layer_toggle() => Vec::new(),
             // A handle key that never became a handle: typed now, down and up. One that did (its
             // touch cancelled as the drag began) was never typed.
@@ -1178,6 +1255,51 @@ mod tests {
         // With no hold keys, W types the moment it goes down, as before.
         let mut s = InputState { holds: Holds::none(), ..InputState::default() };
         assert_eq!(run(&mut s, touch(1, Began, 0.0, 0.0, 0.0, k(KeyId::W))), [key(w, NONE, true)]);
+    }
+
+    #[test]
+    fn a_modifier_bubble_holds_its_keys_and_a_tap_locks_them() {
+        use crate::bubbles::BubbleKind;
+        let ctrl_alt = Modifiers::CONTROL | Modifiers::OPTION;
+        let bubble = Zone::Bubble(BubbleKind::Mods(ctrl_alt));
+        let backspace = 0x2A;
+        // Held: Ctrl+Alt with Delete, then nothing once it's let go.
+        let mut s = InputState::default();
+        run(&mut s, touch(1, Began, 0.0, 0.0, 0.0, bubble));
+        let del = run(&mut s, touch(2, Began, 0.0, 0.0, 0.5, Zone::Key(KeyId::Backspace)));
+        assert_eq!(del, [key(backspace, ctrl_alt, true)]);
+        run(&mut s, touch(2, Ended, 0.0, 0.0, 0.6, Zone::Key(KeyId::Backspace)));
+        run(&mut s, touch(1, Ended, 0.0, 0.0, 0.7, bubble));
+        assert_eq!(s.modifiers(), NONE);
+        // A tap locks them on, with no holding; another tap unlocks them.
+        run(&mut s, touch(1, Began, 0.0, 0.0, 1.0, bubble));
+        run(&mut s, touch(1, Ended, 0.0, 0.0, 1.05, bubble));
+        assert_eq!(s.modifiers(), ctrl_alt);
+        run(&mut s, touch(1, Began, 0.0, 0.0, 2.0, bubble));
+        run(&mut s, touch(1, Ended, 0.0, 0.0, 2.05, bubble));
+        assert_eq!(s.modifiers(), NONE);
+    }
+
+    #[test]
+    fn with_the_fingers_bubble_held_one_finger_swipes_as_several() {
+        use crate::bubbles::BubbleKind;
+        let bubble = Zone::Bubble(BubbleKind::Fingers);
+        let mut s = InputState::default();
+        run(&mut s, touch(1, Began, 300.0, 300.0, 0.0, bubble));
+        // Another finger, even on a key, slides up: one three-finger swipe up (Mission
+        // Control), once, and no key typed.
+        assert!(run(&mut s, touch(2, Began, 100.0, 200.0, 0.1, Zone::Key(KeyId::F))).is_empty());
+        let up = run(&mut s, touch(2, Moved, 100.0, 120.0, 0.2, Zone::Key(KeyId::F)));
+        assert_eq!(up, [Message::Swipe { fingers: 3, direction: Direction::Up }]);
+        assert!(run(&mut s, touch(2, Moved, 100.0, 60.0, 0.3, Zone::Key(KeyId::F))).is_empty(), "once");
+        assert!(run(&mut s, touch(2, Ended, 100.0, 60.0, 0.4, Zone::Key(KeyId::F))).is_empty());
+        // Sliding the held finger up on the bubble makes it four.
+        let slide = s.tuning.drag_threshold * 3.5;
+        run(&mut s, touch(1, Moved, 300.0, 300.0 - slide, 0.5, bubble));
+        assert_eq!(s.bubble_fingers, 4);
+        run(&mut s, touch(3, Began, 100.0, 200.0, 0.6, Zone::Trackpad));
+        let left = run(&mut s, touch(3, Moved, 20.0, 205.0, 0.7, Zone::Trackpad));
+        assert_eq!(left, [Message::Swipe { fingers: 4, direction: Direction::Left }]);
     }
 
     #[test]

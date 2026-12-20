@@ -33,6 +33,7 @@
 //! local to that call: callers only ever see inputs go in and results come out.
 
 pub mod arrange;
+pub mod bubbles;
 pub mod channel;
 pub mod dsl;
 pub mod face;
