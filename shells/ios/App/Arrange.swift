@@ -482,3 +482,67 @@ struct ArrangeBar: View {
         }
     }
 }
+
+/// The control centre's Arrange tab: the board's mode as round toggles, its switches, and
+/// the way into moving, sizing and editing the pieces by hand. The same settings as the
+/// Arrange bar's Shape menu.
+struct ArrangeTab: View {
+    let model: KeyboardModel
+    let close: () -> Void
+
+    var body: some View {
+        let pic = model.picture
+        let accent = Color(model.look.accent)
+        let upright = pic.area.height > pic.area.width
+        VStack(alignment: .leading, spacing: 16) {
+            LazyVGrid(columns: [GridItem(.adaptive(minimum: 76), spacing: 10)], spacing: 14) {
+                ForEach(BoardMode.all, id: \.self) { mode in
+                    RoundToggle(title: mode.title, symbol: mode.symbol, on: model.arrangement.mode == mode, accent: accent) {
+                        model.arrange(with: { $0.mode = $0.mode == mode ? nil : mode })
+                    }
+                }
+            }
+            LazyVGrid(columns: [GridItem(.adaptive(minimum: 76), spacing: 10)], spacing: 14) {
+                // Upright, the arc is one sweep round one thumb (core/src/arrange.rs).
+                RoundToggle(title: upright ? "Thumb sweep" : "Thumb arc", symbol: "hand.point.up.braille",
+                            on: model.arrangement.fan ?? false, accent: accent) {
+                    model.arrange(with: { $0.fan = ($0.fan ?? false) ? nil : true })
+                }
+                RoundToggle(title: "Stick", symbol: "smallcircle.filled.circle", on: pic.stick != nil, accent: accent) {
+                    model.arrange(with: { $0.stick = pic.stick == nil })
+                }
+                let pads = model.arrangement.trackpad ?? !pic.trackpad.isEmpty
+                RoundToggle(title: "Trackpads", symbol: "rectangle.and.hand.point.up.left", on: pads, accent: accent) {
+                    model.arrange(with: { $0.trackpad = !pads })
+                }
+                if let gap = pic.gap {
+                    RoundToggle(title: gap > 0.25 ? "Join" : "Split", symbol: "rectangle.split.2x1",
+                                on: gap > 0.25, accent: accent) {
+                        model.arrange(with: { $0.gap = gap > 0.25 ? 0 : 1 })
+                    }
+                }
+            }
+            VStack(spacing: 8) {
+                Button { model.arranging = true; close() } label: {
+                    Pill(symbol: "arrow.up.and.down.and.arrow.left.and.right", title: "Move, size and pieces", detail: "On the glass")
+                }
+                Button(role: .destructive) { model.resetArrangement() } label: {
+                    Pill(symbol: "arrow.counterclockwise", title: "Reset", detail: "As designed")
+                }
+            }
+            .buttonStyle(.plain)
+        }
+    }
+}
+
+extension BoardMode {
+    /// Its symbol in the control centre.
+    var symbol: String {
+        switch self {
+        case .bridge: "keyboard"
+        case .split: "rectangle.split.2x1"
+        case .oneHand: "hand.raised"
+        case .full: "arrow.up.left.and.arrow.down.right"
+        }
+    }
+}

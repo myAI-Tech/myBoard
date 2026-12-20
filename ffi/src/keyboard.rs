@@ -777,9 +777,13 @@ impl State {
         Some(Reaction { redraw: true, arranged: true, ..Reaction::default() })
     }
 
-    /// The top bar: the board's `bar` strip along the top edge.
+    /// The top bar: the board's `bar` strip along the top edge. None on a board with the menu
+    /// round the camera (the closed Duo): the island holds the controls there.
     fn bar_frame(&self, board: &Board) -> Frame {
         let width = self.screen.as_ref().map_or(0.0, |s| s.width);
+        if board.camera_button {
+            return Frame { x: 0.0, y: 0.0, width, height: 0.0 };
+        }
         let height = board
             .reserves
             .iter()

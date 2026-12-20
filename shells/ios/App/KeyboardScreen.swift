@@ -176,9 +176,24 @@ struct KeyboardScreen: View {
         .lineLimit(1)
         .minimumScaleFactor(0.7)
         .foregroundStyle(Color(model.look.legend))
-        .padding(.horizontal, 16 + sideInset)
-        .place(model.picture.bar.rect)
+        .padding(.horizontal, 16 + (model.picture.bar.height < 1 ? 0 : sideInset))
+        .background {
+            if model.picture.bar.height < 1, model.arranging {
+                Capsule().fill(.ultraThinMaterial).environment(\.colorScheme, .dark)
+            }
+        }
+        .place(barFrame)
         .background(Color(model.look.bar).place(model.picture.bar.rect))
+    }
+
+    /// Where the bar's contents go: the bar, or on a board without one (the closed Duo) the
+    /// Arrange bar floats as a pill at the top of the glass while arranging.
+    private var barFrame: CGRect {
+        let bar = model.picture.bar.rect
+        guard bar.height < 1, model.arranging else { return bar }
+        let area = model.picture.area.rect
+        let width = min(area.width - 24, 520)
+        return CGRect(x: area.midX - width / 2, y: area.minY + 8, width: width, height: 48)
     }
 
     /// The bar: who you're connected to on the left; on the right the one button used all the
@@ -273,6 +288,19 @@ struct KeyboardScreen: View {
         Group {
             if islandOpen {
                 islandExpanded(from: frame, cameraOnRight: cameraOnRight)
+            } else if frame.width < frame.height * 1.5 {
+                // Condensed (sideways, in the camera's column): just a ring round the camera,
+                // tinted by the connection. Tap and hold as for the pill.
+                Circle().strokeBorder(Color(tint), lineWidth: 2.5)
+                    .background(Circle().fill(.black))
+                    .frame(width: frame.width, height: frame.height)
+                    .contentShape(Circle())
+                    .onTapGesture { withAnimation(.spring(duration: 0.35, bounce: 0.25)) { islandOpen = true } }
+                    .onLongPressGesture(minimumDuration: 0.4) { openControls() }
+                    .accessibilityAddTraits(.isButton)
+                    .accessibilityAction(named: "Controls") { openControls() }
+                    .accessibilityLabel("myBoard: \(status.text)")
+                    .position(x: frame.midX, y: frame.midY)
             } else {
                 Capsule().fill(.black)
                     .overlay {
@@ -310,38 +338,46 @@ struct KeyboardScreen: View {
         let area = model.picture.area.rect
         let width = min(area.width - 16, 360)
         let close = { withAnimation(.spring(duration: 0.3)) { islandOpen = false } }
-        // From the camera's end of the island, kept on the glass.
+        // From the camera's end of the island, kept on the glass; up from a camera low down.
         let x = cameraOnRight ? min(frame.maxX, area.maxX - 8) - width : max(frame.minX, area.minX + 8)
+        let low = frame.midY > area.midY
+        let height = frame.height + 12 + 44 + 14
+        let y = low ? frame.maxY - height : frame.minY
         return ZStack(alignment: .topLeading) {
             // Anywhere else on the glass shrinks it back.
             Color.clear.contentShape(Rectangle()).onTapGesture(perform: close)
+            // The camera's row (the connection beside the camera), and the buttons: the
+            // camera's row nearest the camera, at the top or (low down) the bottom.
+            let cameraRow = HStack {
+                if cameraOnRight { connectionLine; Spacer(minLength: frame.height) } else { Spacer(minLength: frame.height); connectionLine }
+            }
+            .frame(height: frame.height)
+            let buttons = HStack(spacing: 10) {
+                islandButton("laptopcomputer", "Computers", false) { showPairing = true; close() }
+                islandButton(trackpad ? "keyboard" : "rectangle.and.hand.point.up.left", trackpad ? "Keys" : "Trackpad", trackpad) {
+                    model.chooseTrackpad(!trackpad); close()
+                }
+                islandButton("slider.horizontal.3", "Arrange", false) { model.arranging = true; close() }
+                islandButton(model.connection.paused ? "play.fill" : "pause.fill",
+                             model.connection.paused ? "Resume typing" : "Pause typing", model.connection.paused) {
+                    model.connection.paused.toggle()
+                }
+                Spacer(minLength: 0)
+                islandButton("ellipsis", "Controls", false) { openControls() }
+            }
             VStack(alignment: .leading, spacing: 12) {
-                // The camera's row: the connection beside it.
-                HStack {
-                    if cameraOnRight { connectionLine; Spacer(minLength: frame.height) } else { Spacer(minLength: frame.height); connectionLine }
-                }
-                .frame(height: frame.height)
-                HStack(spacing: 10) {
-                    islandButton("laptopcomputer", "Computers", false) { showPairing = true; close() }
-                    islandButton(trackpad ? "keyboard" : "rectangle.and.hand.point.up.left", trackpad ? "Keys" : "Trackpad", trackpad) {
-                        model.chooseTrackpad(!trackpad); close()
-                    }
-                    islandButton("slider.horizontal.3", "Arrange", false) { model.arranging = true; close() }
-                    islandButton(model.connection.paused ? "play.fill" : "pause.fill",
-                          model.connection.paused ? "Resume typing" : "Pause typing", model.connection.paused) {
-                        model.connection.paused.toggle()
-                    }
-                    Spacer(minLength: 0)
-                    islandButton("ellipsis", "Controls", false) { openControls() }
-                }
+                if low { buttons; cameraRow } else { cameraRow; buttons }
             }
             .buttonStyle(.plain)
             .foregroundStyle(.white)
-            .padding(.horizontal, 14).padding(.bottom, 14)
+            .padding(.horizontal, 14).padding(low ? .top : .bottom, 14)
             .frame(width: width, alignment: .leading)
             .background(RoundedRectangle(cornerRadius: frame.height / 2 + 6, style: .continuous).fill(.black))
-            .offset(x: x, y: frame.minY)
-            .transition(.scale(scale: 0.4, anchor: cameraOnRight ? .topTrailing : .topLeading).combined(with: .opacity))
+            .frame(height: height, alignment: low ? .bottom : .top)
+            .offset(x: x, y: y)
+            .transition(.scale(scale: 0.4, anchor: low ? (cameraOnRight ? .bottomTrailing : .bottomLeading)
+                                                       : (cameraOnRight ? .topTrailing : .topLeading))
+                .combined(with: .opacity))
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
     }

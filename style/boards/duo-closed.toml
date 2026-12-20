@@ -15,10 +15,7 @@ min_mm = 9.0
 place = ["above"]
 share = 0.07              # a thin strip along the top
 
-[[reserve]]
-name = "bar"
-edge = "top"
-size = 54
+# No top bar: the island round the camera holds the controls, so the keys get that glass.
 
 # The camera can sit in a bottom corner. A guess at its size until measured on the device.
 [[reserve]]

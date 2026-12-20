@@ -5,6 +5,11 @@
 // under them, and the few choices with more than two answers (which thumb, which computer,
 // which icon) are pills that open a short list. Tap outside the panel to close it.
 //
+// Tabs pick what the panel shows: Controls, Arrange, Screens (which computer each way the
+// device is held) and Pro. Sideways on the closed Duo the tabs stand in the camera's column,
+// above (or below) its status, where the trackpad runs while the panel is shut; elsewhere
+// they're a row across the panel's top.
+//
 // Nothing here decides anything: every switch reads and writes the same model and
 // arrangement the old menu did (core/src/tiles.rs `with_row`, core/src/arrange.rs for the
 // thumb), so the panel is only a different face on the same settings.
@@ -17,37 +22,131 @@ struct ControlCenter: View {
     @Binding var showBackPad: Bool
     @Binding var showIsland: Bool
     let close: () -> Void
+    @State private var tab = Tab.controls
+
+    /// What the panel shows.
+    enum Tab: CaseIterable {
+        case controls, arrange, screens, pro
+        var title: String {
+            switch self {
+            case .controls: "Controls"
+            case .arrange: "Arrange"
+            case .screens: "Screens"
+            case .pro: "Pro"
+            }
+        }
+        var symbol: String {
+            switch self {
+            case .controls: "switch.2"
+            case .arrange: "slider.horizontal.3"
+            case .screens: "rectangle.2.swap"
+            case .pro: "star"
+            }
+        }
+    }
 
     var body: some View {
         let area = model.picture.area.rect
-        ZStack(alignment: .top) {
+        let rail = railFrame
+        // Beside the rail (on the side away from the camera), else centred at the top.
+        let width = max(0, min(area.width - 24 - (rail.map { $0.width + 12 } ?? 0), 420))
+        let x = rail.map { r in r.midX > area.midX ? r.minX - 12 - width / 2 : r.maxX + 12 + width / 2 } ?? area.midX
+        ZStack(alignment: .topLeading) {
             // The glass behind dims; a tap there closes the panel.
             Color.black.opacity(0.35)
                 .contentShape(Rectangle())
                 .onTapGesture(perform: close)
+            if let rail { tabRail.frame(width: rail.width, height: rail.height).position(x: rail.midX, y: rail.midY) }
             // Its own height where that fits; on a short screen it scrolls.
-            ViewThatFits(in: .vertical) {
-                content
-                ScrollView { content }
+            VStack(spacing: 0) {
+                if rail == nil { tabRow.padding([.horizontal, .top], 16) }
+                ViewThatFits(in: .vertical) {
+                    content
+                    ScrollView { content }
+                }
             }
-            .frame(width: max(0, min(area.width - 24, 400)))
+            .frame(width: width)
             .frame(maxHeight: max(0, area.height - 24))
             .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 28))
             .overlay(RoundedRectangle(cornerRadius: 28).strokeBorder(.white.opacity(0.12), lineWidth: 1))
-            .padding(.top, max(area.minY + 12, 12))
+            .offset(x: x - width / 2, y: area.minY + 12)
             .transition(.scale(scale: 0.92, anchor: .top).combined(with: .opacity))
         }
         .foregroundStyle(Color(model.look.legend))
         .environment(\.colorScheme, .dark)
     }
 
-    private var content: some View {
+    @ViewBuilder private var content: some View {
         VStack(alignment: .leading, spacing: 16) {
-            toggles
-            rows
-            pills
+            switch tab {
+            case .controls:
+                toggles
+                rows
+                pills
+            case .arrange:
+                ArrangeTab(model: model, close: close)
+            case .screens:
+                screens
+            case .pro:
+                pro
+            }
         }
         .padding(16)
+    }
+
+    // MARK: The tabs
+
+    /// Sideways on the closed Duo: the camera's column, from the glass's edge to its status
+    /// (core/src/arrange.rs `camera_column`, `status_by`). `nil` elsewhere.
+    private var railFrame: CGRect? {
+        let area = model.picture.area.rect
+        guard area.width > area.height, let ring = model.picture.menuButton?.rect else { return nil }
+        let status = ring.height * 3 + 12 // the ring and the status beside it, and a gap
+        let low = ring.midY > area.midY
+        let (top, bottom) = low ? (area.minY + 12, ring.maxY - status) : (ring.minY + status, area.maxY - 12)
+        guard bottom - top > 120 else { return nil }
+        return CGRect(x: ring.midX - 32, y: top, width: 64, height: bottom - top)
+    }
+
+    /// The tabs standing in the camera's column.
+    private var tabRail: some View {
+        VStack(spacing: 8) {
+            ForEach(Tab.allCases, id: \.self) { t in
+                Button { tab = t } label: {
+                    VStack(spacing: 3) {
+                        Image(systemName: t.symbol).font(.system(size: 18, weight: .medium))
+                        Text(t.title).font(.system(size: 9)).lineLimit(1).minimumScaleFactor(0.7)
+                    }
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    .background(RoundedRectangle(cornerRadius: 14).fill(tab == t ? accent : .white.opacity(0.1)))
+                    .foregroundStyle(tab == t ? .black : .white)
+                }
+                .buttonStyle(.plain)
+                .accessibilityAddTraits(tab == t ? .isSelected : [])
+            }
+        }
+        .padding(6)
+        .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 20))
+    }
+
+    /// The tabs as a row across the panel's top.
+    private var tabRow: some View {
+        HStack(spacing: 6) {
+            ForEach(Tab.allCases, id: \.self) { t in
+                Button { tab = t } label: {
+                    Label(t.title, systemImage: t.symbol)
+                        .labelStyle(.titleAndIcon)
+                        .font(.caption.bold())
+                        .lineLimit(1).minimumScaleFactor(0.7)
+                        .padding(.vertical, 8)
+                        .frame(maxWidth: .infinity)
+                        .background(Capsule().fill(tab == t ? accent : .white.opacity(0.1)))
+                        .foregroundStyle(tab == t ? .black : .white)
+                }
+                .buttonStyle(.plain)
+                .accessibilityAddTraits(tab == t ? .isSelected : [])
+            }
+        }
     }
 
     // MARK: The round toggles
@@ -100,18 +199,6 @@ struct ControlCenter: View {
             Button { showPairing = true; close() } label: {
                 Pill(symbol: "desktopcomputer", title: model.connection.currentName ?? "Computers", detail: "Pair or switch")
             }
-            // Turn the device into this position and it switches to the computer chosen here.
-            Menu {
-                Picker("Computer", selection: Binding(
-                    get: { Positions.computer(for: model.position) },
-                    set: { Positions.set($0, for: model.position); model.connection.useDefault($0) })) {
-                    Text("Don't switch").tag(String?.none)
-                    ForEach(Keychain.computers(), id: \.self) { Text($0).tag(Optional($0)) }
-                }
-            } label: {
-                Pill(symbol: "rectangle.2.swap", title: "When \(Positions.title(model.position))",
-                     detail: Positions.computer(for: model.position) ?? "Don't switch")
-            }
             // One hand, held upright: which thumb the arc fans round.
             Menu {
                 Picker("One hand", selection: Binding(
@@ -134,6 +221,44 @@ struct ControlCenter: View {
             }
         }
         .buttonStyle(.plain)
+    }
+
+    /// Screens: which computer each way of holding the device switches to. Turn the device
+    /// into a position and it switches to the computer chosen for it.
+    private var screens: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Text("Hold the device this way and it switches to the computer chosen here.")
+                .font(.caption).foregroundStyle(.secondary)
+            Menu {
+                Picker("Computer", selection: Binding(
+                    get: { Positions.computer(for: model.position) },
+                    set: { Positions.set($0, for: model.position); model.connection.useDefault($0) })) {
+                    Text("Don't switch").tag(String?.none)
+                    ForEach(Keychain.computers(), id: \.self) { Text($0).tag(Optional($0)) }
+                }
+            } label: {
+                Pill(symbol: "rectangle.2.swap", title: "When \(Positions.title(model.position))",
+                     detail: Positions.computer(for: model.position) ?? "Don't switch")
+            }
+            Button { showPairing = true; close() } label: {
+                Pill(symbol: "desktopcomputer", title: "Computers", detail: "\(Keychain.computers().count) paired")
+            }
+        }
+        .buttonStyle(.plain)
+    }
+
+    /// Pro: what's coming in the one-time unlock. Nothing here is for sale yet.
+    private var pro: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Text("Coming with Pro").font(.headline)
+            let items = [("circle.grid.2x1.fill", "Modifier bubbles", "Hold Ctrl+Alt, or a finger count for swipes"),
+                         ("hand.tap", "Hold keys", "Your own command on a held key, colour-coded"),
+                         ("square.grid.3x3.square", "Free-form pieces", "Put tiles anywhere on the glass"),
+                         ("command", "Chords", "Your own combinations, one tap each")]
+            ForEach(items.indices, id: \.self) { i in
+                Pill(symbol: items[i].0, title: items[i].1, detail: items[i].2)
+            }
+        }
     }
 
     private var thumb: String {

@@ -72,7 +72,8 @@ fn render(board: &Board, d: &Device, l: &Layout) -> String {
 /// The rules every layout must keep.
 fn check_rules(board: &Board, d: &Device, l: &Layout) {
     let screen = Rect::from_size(d.size);
-    let bar = 54.0;
+    // The top bar, on boards that have one (the closed Duo's controls are in its island).
+    let bar = if board.camera_button { 0.0 } else { 54.0 };
     for (i, a) in l.keys.iter().enumerate() {
         assert!(screen.contains_rect(&a.rect), "{:?} off screen", a.key);
         assert!(a.rect.y >= bar - 1e-9, "{:?} under the top bar", a.key);
