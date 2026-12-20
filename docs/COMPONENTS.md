@@ -30,7 +30,7 @@ screen (size, hinge, camera)      ─┘                                        
 | **Pointing stick** | a ring round the camera (or where you drag it) that moves the pointer | `arrange.rs` (`stick`, `stick_at`), `input.rs` | `KeyboardScreen.swift` |
 | **Camera menu** | the ring round the camera, which keys keep clear of; tap for the control centre | `arrange.rs` (`beside` the ring) | `cameraMenu` in `KeyboardScreen.swift` |
 | **Island** | on the closed Duo, a capsule round the camera like the Dynamic Island: the connection dot and the computer's number. Tap: the controls (computer, Trackpad/Keys, Arrange, pause, …). Hold: the control centre. Drag: anywhere, and it stays; "Put the island back" returns it. Keys keep clear of it by the camera | `arrange.rs` (`island`, `island_at`) | `island` in `KeyboardScreen.swift` |
-| **One-handed arc** | One hand, held upright: the whole board joined and fanned round the holding thumb along the bottom, full width; the camera's side picks the thumb unless you choose one | `arrange.rs` (`one_thumb_arc`, `holding_hand`) | as keys; "One hand" in the control centre |
+| **One-handed arc** | Held upright with no hinge, every arc is this one sweep, never split halves: One hand, the thumb arc, and the closed Duo's default. One hand, held upright: the whole board joined and fanned round the holding thumb along the bottom, full width; the camera's side picks the thumb unless you choose one | `arrange.rs` (`one_thumb_arc`, `holding_hand`) | as keys; "One hand" in the control centre |
 
 ## The glass round the keys
 

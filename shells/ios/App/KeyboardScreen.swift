@@ -28,6 +28,9 @@ struct KeyboardScreen: View {
     @State private var islandOpen = false
     /// How far the island is being dragged right now, before it's put down.
     @State private var islandDrag: CGSize = .zero
+    /// A finger on the island: when it went down, and whether it has moved (a drag) or been
+    /// held (the control centre opened), so lifting it isn't also a tap.
+    @State private var islandTouch: (since: Date, moved: Bool, held: Bool)?
     /// The control centre (ControlCenter.swift) is open.
     @State private var showControls = false
 
@@ -284,26 +287,52 @@ struct KeyboardScreen: View {
             }
             .frame(width: frame.width, height: frame.height)
             .contentShape(Capsule())
-            .onTapGesture { withAnimation(.spring(duration: 0.3)) { islandOpen.toggle() } }
-            .onLongPressGesture(minimumDuration: 0.4) { openControls() }
+            // One gesture does all three (separate tap, hold and drag gestures fought over the
+            // finger, and the drag lost): moved past a few points it's a drag; still after
+            // 0.4 s it's a hold; lifted before either it's a tap.
+            .gesture(
+                DragGesture(minimumDistance: 0, coordinateSpace: .global)
+                    .onChanged { drag in
+                        let moved = hypot(drag.translation.width, drag.translation.height) > 8
+                        if islandTouch == nil {
+                            let start = Date()
+                            islandTouch = (start, false, false)
+                            Task { @MainActor in
+                                try? await Task.sleep(for: .milliseconds(400))
+                                // Still this same touch, still and not yet held.
+                                guard let t = islandTouch, t.since == start, !t.moved, !t.held else { return }
+                                islandTouch?.held = true
+                                openControls()
+                            }
+                        }
+                        guard var t = islandTouch, !t.held else { return }
+                        if moved { t.moved = true; islandTouch = t }
+                        if t.moved { islandDrag = drag.translation }
+                    }
+                    .onEnded { drag in
+                        let t = islandTouch
+                        islandTouch = nil
+                        islandDrag = .zero
+                        guard let t, !t.held else { return }
+                        guard t.moved else {
+                            withAnimation(.spring(duration: 0.3)) { islandOpen.toggle() }
+                            return
+                        }
+                        // Kept as shares of the glass, so it stays put when the screen turns.
+                        let area = model.picture.area.rect
+                        guard area.width > 0, area.height > 0 else { return }
+                        let x = (frame.midX + drag.translation.width - area.minX) / area.width
+                        let y = (frame.midY + drag.translation.height - area.minY) / area.height
+                        islandOpen = false
+                        model.arrange(with: { $0.islandX = x; $0.islandY = y })
+                    })
             .sensoryFeedback(.impact(weight: .light), trigger: showControls)
             .accessibilityAddTraits(.isButton)
+            .accessibilityAction { withAnimation(.spring(duration: 0.3)) { islandOpen.toggle() } }
             .accessibilityAction(named: "Controls") { openControls() }
             .accessibilityLabel("myBoard controls: \(status.text)")
             .offset(islandDrag)
             .position(x: frame.midX, y: frame.midY)
-            .simultaneousGesture(
-                DragGesture(minimumDistance: 12)
-                    .onChanged { islandDrag = $0.translation }
-                    .onEnded { drag in
-                        // Kept as shares of the glass, so it stays put when the screen turns.
-                        let area = model.picture.area.rect
-                        islandDrag = .zero
-                        guard area.width > 0, area.height > 0 else { return }
-                        let x = (frame.midX + drag.translation.width - area.minX) / area.width
-                        let y = (frame.midY + drag.translation.height - area.minY) / area.height
-                        model.arrange(with: { $0.islandX = x; $0.islandY = y })
-                    })
         if islandOpen { islandControls(below: frame) }
     }
 

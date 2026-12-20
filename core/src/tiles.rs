@@ -208,8 +208,8 @@ pub fn spots(keys: &[PlacedKey], area: Rect, margin: f64, smallest: f64) -> Vec<
 ///
 /// A row of buttons needs only a strip: it sits against the keys (where a thumb already is),
 /// and the rest of a deep spot keeps the default (a trackpad, usually). With `keep_off` (the
-/// closed Duo's camera menu ring), each piece stops short of it: the strip is cut first, so
-/// a ring far from the keys never shortens the row of buttons.
+/// closed Duo's island and the status under its camera), the whole spot stops short of it,
+/// so every piece in it lines up along the same edge.
 pub fn place(
     spots: &[(Spot, Rect)],
     chosen: &Tiles,
@@ -228,7 +228,10 @@ pub fn place(
             let chosen: Vec<Tile> = chosen.stack(spot).into_iter().flatten().collect();
             let pieces = if chosen.is_empty() { vec![default] } else { chosen };
             let mut placed = Vec::new();
-            let mut rest = Some(rect);
+            // The whole spot stops short of `keep_off` first, so its pieces (a row of buttons
+            // and the trackpad beyond it) all line up, rather than a row running on under
+            // the camera's status where the trackpad stops.
+            let mut rest = clear(rect);
             for (i, &tile) in pieces.iter().enumerate() {
                 let Some(r) = rest else { break };
                 let last = i + 1 == pieces.len();

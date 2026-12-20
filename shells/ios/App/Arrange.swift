@@ -455,7 +455,9 @@ struct ArrangeBar: View {
                         model.arrange(with: { $0.gap = gap > 0.25 ? 0 : 1 })
                     }
                 }
-                Toggle("Thumb arc", isOn: Binding(
+                // Upright, the arc is one sweep round one thumb (core/src/arrange.rs).
+                let upright = pic.area.height > pic.area.width
+                Toggle(upright ? "One-thumb sweep" : "Thumb arc", isOn: Binding(
                     get: { model.arrangement.fan ?? false },
                     set: { on in model.arrange(with: { $0.fan = on ? true : nil }) }))
                 // With the arc, one space bar along the bottom, or one under each thumb. (Across
