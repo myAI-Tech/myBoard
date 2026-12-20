@@ -50,7 +50,7 @@ devices. **Planned** isn't built yet.
 | Bubbles | up to three floating discs: Fingers (swipe as 3 or 4 fingers, scroll as 2, drag as 1; slide on it to change the count) and modifier bubbles (hold or lock Shift, Ctrl+Alt, Cmd) | Testing |
 | Your own hold keys | choose what holding a key does (W searches and O takes a screenshot to start with), colour-coded | Testing (choosing your own: Planned) |
 | Back trackpad | the open Duo's outer screen as a trackpad from behind, with spread gestures for layers | Testing |
-| Swipe typing | slide across the letters to type a word, matched on the device against a built-in word list (nothing is sent anywhere) | Planned |
+| Swipe typing | slide across the letters to type a word, matched on the device against a built-in word list (nothing is sent anywhere or learned); always on in Hex, a toggle for every other style | Testing |
 | Hex clusters | media, function and gesture keys as honeycomb clusters in the Hex style | Testing |
 | Free-form pieces | put rows, trackpads and clusters anywhere on the glass and size them, like the home screen | Planned |
 | Chords | your own key combinations, one tap or one hold each | Planned |

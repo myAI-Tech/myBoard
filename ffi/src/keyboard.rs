@@ -16,6 +16,7 @@ use myboard_core::dsl::{Board, Library, Posture as CorePosture, ReserveArea, Sid
 use myboard_core::face;
 use myboard_core::geometry::{Point, Rect, Size};
 use myboard_core::gestures::{self, Gestures};
+use myboard_core::glide::{self, Words};
 use myboard_core::handles::{self, Grab};
 use myboard_core::holds;
 use myboard_core::input::{self, InputState, Mode, Output, Phase, Tuning};
@@ -676,6 +677,10 @@ struct State {
     grab: Option<Grabbed>,
     /// The styles "Next style" (hold Q) goes round, in order.
     quick_styles: Vec<BoardMode>,
+    /// Swipe typing on every style, not only Hex (where it's always on).
+    glide_always: bool,
+    /// The words swipe typing knows (built in; never changed or sent anywhere).
+    words: Words,
 }
 
 /// The styles "Next style" goes round until the person picks their own: the one-handed
@@ -722,6 +727,8 @@ impl State {
             // if it ever does, show the board as the file has it instead.
             std::panic::catch_unwind(|| arrange::arrange(&laid, area, pad, &a.into())).unwrap_or(laid.clone())
         });
+        // Swipe typing: always on the honeycomb, and on every style if chosen.
+        self.input.tuning.glide = self.glide_always || self.layout.as_ref().is_some_and(|l| l.hex);
     }
 
     /// Runs the front reducer on one event and collects what it says.
@@ -730,14 +737,19 @@ impl State {
         let (next, outputs) = input::reduce(&self.input, &event, &self.board().layers);
         self.input = next;
         let mut next_style = false;
+        let mut glided = None;
         let mut reaction = outputs.into_iter().fold(Reaction::default(), |mut r, o| {
             match o {
                 Output::Send(m) => r.send.extend(Event::from_message(&m)),
                 Output::Haptic => r.haptic = true,
                 Output::NextStyle => next_style = true,
+                Output::Glide(path) => glided = Some(path),
             }
             r
         });
+        if let Some(path) = glided {
+            reaction.send.extend(self.type_glide(&path));
+        }
         if next_style && self.next_style() {
             reaction.arranged = true;
             reaction.redraw = true;
@@ -752,6 +764,31 @@ impl State {
             reaction.send.extend(more.send);
         }
         reaction
+    }
+
+    /// The word a slide across the letters spells (`glide.rs`), as key presses, and a space
+    /// after it; nothing if it spells no word. Shift tapped first, or caps lock, capitalises
+    /// it as it would a typed word.
+    fn type_glide(&mut self, path: &[Point]) -> Vec<Event> {
+        let Some(l) = &self.layout else { return Vec::new() };
+        let letters: Vec<(char, Point)> = l
+            .keys
+            .iter()
+            .filter_map(|k| k.key.letter().map(|c| (c, Point::new(k.rect.mid_x(), k.rect.mid_y()))))
+            .collect();
+        let Some(word) = glide::decode(path, &letters, l.pitch, &self.words, 1).into_iter().next() else {
+            return Vec::new();
+        };
+        let held = self.input.modifiers();
+        let first = if self.input.shift_once { held | Modifiers::SHIFT } else { held };
+        self.input.shift_once = false;
+        word.chars()
+            .enumerate()
+            .filter_map(|(i, c)| KeyId::from_name(&c.to_string()).map(|k| (k, if i == 0 { first } else { held })))
+            .chain([(KeyId::Space, Modifiers::NONE)])
+            .filter_map(|(k, mods)| k.usage().map(|usage| (usage, mods.bits())))
+            .flat_map(|(usage, mods)| [true, false].map(|down| Event::Key { usage, mods, down }))
+            .collect()
     }
 
     /// Switches this posture's board to the next quick style after the one it's in (the
@@ -1030,6 +1067,8 @@ impl Keyboard {
             arranged: HashMap::new(),
             grab: None,
             quick_styles: QUICK_STYLES.to_vec(),
+            glide_always: false,
+            words: glide::english(),
         };
         Arc::new(Keyboard { state: Mutex::new(state) })
     }
@@ -1092,6 +1131,13 @@ impl Keyboard {
     /// The styles "Next style" (hold Q) goes round, in order. Empty turns it off.
     pub fn set_quick_styles(&self, styles: Vec<BoardMode>) {
         self.state.lock().unwrap().quick_styles = styles;
+    }
+
+    /// Swipe typing on every style (it's always on in Hex).
+    pub fn set_swipe_typing(&self, on: bool) {
+        let mut s = self.state.lock().unwrap();
+        s.glide_always = on;
+        s.relayout();
     }
 
     /// The styles "Next style" goes round now.
@@ -1282,6 +1328,51 @@ mod tests {
         k.set_quick_styles(vec![]);
         assert!(!hold_q(8.0).arranged);
         assert_eq!(style(), Some(BoardMode::Hex));
+    }
+
+    #[test]
+    fn sliding_across_the_letters_types_the_word_and_a_space_and_a_tap_still_types_one() {
+        let k = phone();
+        k.set_arrangement(Posture::Slab, Some(Arrangement { mode: Some(BoardMode::Hex), ..Arrangement::DESIGNED }));
+        let at = |legend: &str| {
+            k.picture().caps.iter().find(|c| c.legend == legend).map(|c| centre(&c.frame)).expect("a letter")
+        };
+        // h, e, l, o: down on h, through e and l, up on o.
+        let stops: Vec<(f64, f64)> = ["h", "e", "l", "o"].into_iter().map(at).collect();
+        k.touch(1, TouchPhase::Began, stops[0].0, stops[0].1, 0.0);
+        let mut t = 0.0;
+        let mut sent = Vec::new();
+        for w in stops.windows(2) {
+            for s in 1..=8 {
+                let f = s as f64 / 8.0;
+                t += 0.01;
+                let (x, y) = (w[0].0 + (w[1].0 - w[0].0) * f, w[0].1 + (w[1].1 - w[0].1) * f);
+                sent.extend(k.touch(1, TouchPhase::Moved, x, y, t).send);
+            }
+        }
+        let end = stops[3];
+        sent.extend(k.touch(1, TouchPhase::Ended, end.0, end.1, t + 0.01).send);
+        let typed: Vec<u16> = sent
+            .iter()
+            .filter_map(|e| match e {
+                Event::Key { usage, down: true, .. } => Some(*usage),
+                _ => None,
+            })
+            .collect();
+        // h e l l o, then a space.
+        assert_eq!(typed, [0x0B, 0x08, 0x0F, 0x0F, 0x12, 0x2C]);
+        // A tap types its letter as it lifts.
+        let a = at("a");
+        assert!(k.touch(2, TouchPhase::Began, a.0, a.1, 5.0).send.is_empty(), "waits, in case it slides");
+        let up = k.touch(2, TouchPhase::Ended, a.0, a.1, 5.05).send;
+        assert_eq!(
+            up,
+            [Event::Key { usage: 0x04, mods: 0, down: true }, Event::Key { usage: 0x04, mods: 0, down: false }]
+        );
+        // Off Hex (and not chosen for every style), a key types the moment it goes down.
+        k.set_arrangement(Posture::Slab, None);
+        let a = at("a");
+        assert!(!k.touch(3, TouchPhase::Began, a.0, a.1, 6.0).send.is_empty());
     }
 
     #[test]

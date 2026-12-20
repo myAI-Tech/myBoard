@@ -245,6 +245,15 @@ impl KeyId {
     }
 
     /// Sym and Num switch layers and send nothing themselves.
+    /// The letter, on the a to z keys: what swipe typing (`crate::glide`) slides across.
+    pub fn letter(self) -> Option<char> {
+        let mut chars = self.name().chars();
+        match (chars.next(), chars.next()) {
+            (Some(c), None) if c.is_ascii_lowercase() => Some(c),
+            _ => None,
+        }
+    }
+
     pub fn is_layer_toggle(self) -> bool {
         matches!(self, KeyId::Sym | KeyId::Num)
     }
