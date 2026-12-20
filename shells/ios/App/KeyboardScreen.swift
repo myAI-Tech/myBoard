@@ -28,6 +28,8 @@ struct KeyboardScreen: View {
     @State private var islandOpen = false
     /// The control centre (ControlCenter.swift) is open.
     @State private var showControls = false
+    /// The one-handed grip is being dragged: the arrangement and board when it began.
+    @State private var gripFrom: (Arrangement, CGRect)?
 
     var body: some View {
         GeometryReader { proxy in
@@ -44,7 +46,7 @@ struct KeyboardScreen: View {
                 glass
                 board
                 if model.arranging {
-                    ArrangeOutline(model: model)
+                    ArrangeOutline(model: model, handles: true)
                     ArrangeSurface(model: model)
                     ArrangeSpots(model: model)
                 } else {
@@ -53,6 +55,7 @@ struct KeyboardScreen: View {
                     TouchSurface(model: model)
                 }
                 topBar
+                if !model.arranging { oneHandGrip }
                 cameraMenu
                 if showControls {
                     ControlCenter(model: model, showPairing: $showPairing, showBackPad: $showBackPad,
@@ -207,8 +210,10 @@ struct KeyboardScreen: View {
         let bar = model.picture.bar.rect
         guard bar.height < 1, model.arranging else { return bar }
         let area = model.picture.area.rect
-        let width = min(area.width - 24, 520)
-        return CGRect(x: area.midX - width / 2, y: area.minY + 8, width: width, height: 48)
+        // Along the top, beside the camera's column, not under it.
+        let room = model.picture.besideCamera(CGRect(x: area.minX + 12, y: area.minY + 8, width: area.width - 24, height: 48))
+        let width = min(room.width, 520)
+        return CGRect(x: room.midX - width / 2, y: room.minY, width: width, height: 48)
     }
 
     /// The bar: who you're connected to on the left; on the right the one button used all the
@@ -283,6 +288,41 @@ struct KeyboardScreen: View {
         }
     }
 
+    // MARK: The one-handed grip
+
+    /// Held in one hand, G+H and 1+0 need two fingers. So the one-thumb sweep has a grip at
+    /// its top corner by the thumb: drag it up or down for taller or shorter keys, away from
+    /// the thumb to reach further across (bigger keys) or back for a shorter, easier reach.
+    @ViewBuilder private var oneHandGrip: some View {
+        let pic = model.picture
+        let area = pic.area.rect
+        // The sweep: upright, and the keys bent round a thumb.
+        if area.height > area.width, pic.caps.contains(where: { $0.angle != 0 }) {
+            let board = pic.board.rect
+            let leftThumb = model.arrangement.leftHand ?? (pic.menuButton.map { $0.rect.midX < area.midX } ?? false)
+            let at = CGPoint(x: leftThumb ? board.minX + 22 : board.maxX - 22, y: max(area.minY + 14, board.minY - 16))
+            Capsule().fill(.white.opacity(0.22))
+                .overlay(Image(systemName: "arrow.up.left.and.arrow.down.right").font(.system(size: 11, weight: .bold))
+                    .foregroundStyle(.white.opacity(0.8)))
+                .frame(width: 44, height: 24)
+                .contentShape(Rectangle().inset(by: -10))
+                .position(at)
+                .gesture(
+                    DragGesture(minimumDistance: 2)
+                        .onChanged { drag in
+                            if gripFrom == nil { gripFrom = (model.arrangement, board) }
+                            guard let (from, b) = gripFrom else { return }
+                            // Away from the thumb is "wider" (reach), up is "taller".
+                            let side: CGFloat = leftThumb ? 1 : -1
+                            model.arrange(ArrangeSurface.Arranger.pulled((x: side, y: -1, from: from, board: b),
+                                                                          by: CGPoint(x: drag.translation.width, y: drag.translation.height),
+                                                                          area: area))
+                        }
+                        .onEnded { _ in gripFrom = nil })
+                .accessibilityLabel("Resize the keys")
+        }
+    }
+
     // MARK: The island
 
     /// The island (core/src/arrange.rs, `island`): a black pill round the camera, drawn like
@@ -351,22 +391,18 @@ struct KeyboardScreen: View {
     private func islandExpanded(from frame: CGRect, cameraOnRight: Bool) -> some View {
         let trackpad = model.picture.trackpadMode
         let area = model.picture.area.rect
-        let width = min(area.width - 16, 360)
         let close = { withAnimation(.spring(duration: 0.3)) { islandOpen = false } }
-        // From the camera's end of the island, kept on the glass; up from a camera low down.
-        let x = cameraOnRight ? min(frame.maxX, area.maxX - 8) - width : max(frame.minX, area.minX + 8)
+        // Beside the camera's column (iOS draws the clock and battery there), on the glass,
+        // from the island's top down, or (a camera low down) from its bottom up.
+        let room = model.picture.besideCamera(CGRect(x: area.minX + 8, y: frame.minY, width: area.width - 16, height: frame.height))
+        let width = min(room.width, 360)
+        let x = cameraOnRight ? room.maxX - width : room.minX
         let low = frame.midY > area.midY
-        let height = frame.height + 12 + 44 + 14
-        let y = low ? frame.maxY - height : frame.minY
+        let height: CGFloat = 14 + 22 + 12 + 44 + 14
+        let y = low ? min(frame.maxY, area.maxY - 8) - height : max(frame.minY, area.minY)
         return ZStack(alignment: .topLeading) {
             // Anywhere else on the glass shrinks it back.
             Color.clear.contentShape(Rectangle()).onTapGesture(perform: close)
-            // The camera's row (the connection beside the camera), and the buttons: the
-            // camera's row nearest the camera, at the top or (low down) the bottom.
-            let cameraRow = HStack {
-                if cameraOnRight { connectionLine; Spacer(minLength: frame.height) } else { Spacer(minLength: frame.height); connectionLine }
-            }
-            .frame(height: frame.height)
             let buttons = HStack(spacing: 10) {
                 islandButton("laptopcomputer", "Computers", false) { showPairing = true; close() }
                 islandButton(trackpad ? "keyboard" : "rectangle.and.hand.point.up.left", trackpad ? "Keys" : "Trackpad", trackpad) {
@@ -380,15 +416,15 @@ struct KeyboardScreen: View {
                 Spacer(minLength: 0)
                 islandButton("ellipsis", "Controls", false) { openControls() }
             }
+            // The connection on the side nearest the camera's row.
             VStack(alignment: .leading, spacing: 12) {
-                if low { buttons; cameraRow } else { cameraRow; buttons }
+                if low { buttons; connectionLine } else { connectionLine; buttons }
             }
             .buttonStyle(.plain)
             .foregroundStyle(.white)
-            .padding(.horizontal, 14).padding(low ? .top : .bottom, 14)
-            .frame(width: width, alignment: .leading)
-            .background(RoundedRectangle(cornerRadius: frame.height / 2 + 6, style: .continuous).fill(.black))
-            .frame(height: height, alignment: low ? .bottom : .top)
+            .padding(14)
+            .frame(width: width, height: height, alignment: .leading)
+            .background(RoundedRectangle(cornerRadius: 30, style: .continuous).fill(.black))
             .offset(x: x, y: y)
             .transition(.scale(scale: 0.4, anchor: low ? (cameraOnRight ? .bottomTrailing : .bottomLeading)
                                                        : (cameraOnRight ? .topTrailing : .topLeading))
@@ -489,6 +525,21 @@ private struct KeyCap: View {
                 }
             }
             .place(cap.frame.rect, turned: cap.angle)
+    }
+}
+
+extension Picture {
+    /// `r` cut back to stop short of the camera's column, where it runs into it: on the closed
+    /// Duo iOS draws the clock, battery and Wi-Fi there, over the app (`keepClear`, from the
+    /// core). `r` as it is elsewhere.
+    func besideCamera(_ r: CGRect) -> CGRect {
+        guard let ring = menuButton?.rect, let clear = keepClear?.rect else { return r }
+        let column = CGRect(x: ring.minX - 8, y: clear.minY, width: ring.width + 16, height: clear.height)
+        guard r.intersects(column) else { return r }
+        if ring.midX > r.midX {
+            return CGRect(x: r.minX, y: r.minY, width: max(0, column.minX - r.minX), height: r.height)
+        }
+        return CGRect(x: column.maxX, y: r.minY, width: max(0, r.maxX - column.maxX), height: r.height)
     }
 }
 
