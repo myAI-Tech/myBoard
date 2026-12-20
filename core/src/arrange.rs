@@ -18,6 +18,7 @@
 //! The default arrangement changes no key: it only works out the trackpad areas. Pure, like
 //! the layout engine: same inputs, same output.
 
+use crate::bubbles::{self, Bubble, MAX_BUBBLES};
 use crate::dsl::Side;
 use crate::geometry::{Point, Rect};
 use crate::keys::KeyId;
@@ -70,6 +71,8 @@ pub struct Arrangement {
     /// Which thumb One hand fans round, upright: `None` is the camera's side (the hand that
     /// holds the phone there), or the right if there's no camera to go by.
     pub hand: Option<Side>,
+    /// The bubbles floating over the glass ([`crate::bubbles`]), where they were put.
+    pub bubbles: [Option<Bubble>; MAX_BUBBLES],
 }
 
 impl Default for Arrangement {
@@ -89,6 +92,7 @@ impl Default for Arrangement {
             stick: None,
             stick_at: None,
             hand: None,
+            bubbles: [None; MAX_BUBBLES],
         }
     }
 }
@@ -100,7 +104,7 @@ pub fn arrange(l: &Layout, area: Rect, board_has_trackpad: bool, a: &Arrangement
     // the file has it, with no tiles, until the real size arrives.
     let sane = |v: f64| v.is_finite() && v >= 1.0;
     if !sane(area.width) || !sane(area.height) || !sane(l.pitch) || !sane(l.board.width) || !sane(l.board.height) {
-        return Layout { tiles: Vec::new(), trackpad: Vec::new(), stick: None, ..l.clone() };
+        return Layout { tiles: Vec::new(), trackpad: Vec::new(), stick: None, bubbles: Vec::new(), ..l.clone() };
     }
     let a = &with_mode(l, area, a);
     let scale = a.scale.clamp(MIN_SCALE, 1.0);
@@ -237,9 +241,13 @@ pub fn arrange(l: &Layout, area: Rect, board_has_trackpad: bool, a: &Arrangement
         Stick::new(centre, ring, ring + pitch * 0.3)
     });
 
+    // 6. The bubbles, where they were put.
+    let bubbles = bubbles::place(&a.bubbles, area, pitch);
+
     Layout {
         stick,
         tiles,
+        bubbles,
         island,
         clear: !keys.iter().any(|k| l.avoided.iter().any(|r| k.rect.intersects(r))),
         pitch,
