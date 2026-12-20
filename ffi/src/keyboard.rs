@@ -16,6 +16,7 @@ use myboard_core::face;
 use myboard_core::geometry::{Point, Rect, Size};
 use myboard_core::gestures::{self, Gestures};
 use myboard_core::handles::{self, Grab};
+use myboard_core::holds;
 use myboard_core::input::{self, InputState, Mode, Output, Phase, Tuning};
 use myboard_core::keys::{KeyId, Modifiers};
 use myboard_core::layout::{self, Layout, Zone};
@@ -433,6 +434,49 @@ pub struct Cap {
     /// Turned this far about its middle, radians, clockwise: 0 unless the board is in the
     /// thumb-arc shape.
     pub angle: f64,
+    /// A hold key (core/src/holds.rs): draw a small corner in this colour, so it's easy to
+    /// remember which keys do something held. `None` on other keys and on symbol layers.
+    pub hold: Option<HoldColour>,
+}
+
+/// A hold key's corner colour (core/src/holds.rs `HoldColour`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, uniffi::Enum)]
+pub enum HoldColour {
+    /// The resize handles, G+H and 1+0.
+    Handle,
+    /// The computer's own feature (Sym: emoji).
+    System,
+    /// One you set.
+    Yours,
+}
+
+impl From<holds::HoldColour> for HoldColour {
+    fn from(c: holds::HoldColour) -> HoldColour {
+        match c {
+            holds::HoldColour::Handle => HoldColour::Handle,
+            holds::HoldColour::System => HoldColour::System,
+            holds::HoldColour::Yours => HoldColour::Yours,
+        }
+    }
+}
+
+/// One line of the hold keys' legend: the key's name on its cap, what holding it does, and
+/// its colour.
+#[derive(Debug, Clone, PartialEq, uniffi::Record)]
+pub struct HoldLine {
+    pub key: String,
+    pub does: String,
+    pub colour: HoldColour,
+}
+
+/// Every hold key, for the legend (the "i" in the control centre): like a glossary.
+#[uniffi::export]
+pub fn hold_legend() -> Vec<HoldLine> {
+    holds::Holds::builtin()
+        .legend()
+        .iter()
+        .map(|h| HoldLine { key: h.key.name().to_string(), does: h.label.to_string(), colour: h.colour.into() })
+        .collect()
 }
 
 /// Everything to draw.
@@ -671,6 +715,13 @@ impl State {
                     accent: accented.contains(&k.key),
                     lamp,
                     angle: k.angle,
+                    // Only on the base layer, where holding does it.
+                    hold: self
+                        .input
+                        .holds
+                        .get(k.key)
+                        .filter(|_| !self.input.sym && !self.input.num)
+                        .map(|h| h.colour.into()),
                 }
             })
             .collect();
@@ -1005,6 +1056,24 @@ mod tests {
         assert_eq!(pic.bar.height, 54.0);
         assert!(!pic.caps.is_empty() && pic.caps.iter().all(|c| c.frame.y >= pic.bar.height));
         assert!(pic.caps.iter().any(|c| c.lamp.is_some()), "shift has a lamp");
+    }
+
+    #[test]
+    fn hold_keys_carry_a_coloured_corner_and_are_all_in_the_legend() {
+        let pic = phone().picture();
+        let corner = |legend: &str| pic.caps.iter().find(|c| c.legend == legend).and_then(|c| c.hold);
+        assert_eq!(corner("w"), Some(HoldColour::Yours));
+        assert_eq!(corner("g"), Some(HoldColour::Handle));
+        assert_eq!(corner("a"), None);
+        let legend = hold_legend();
+        assert!(legend.iter().any(|l| l.key == "sym" && l.does == "Emoji" && l.colour == HoldColour::System));
+    }
+
+    #[test]
+    fn closed_duo_has_no_top_bar() {
+        let k = Keyboard::new(Posture::DuoClosed);
+        k.set_screen(ScreenInfo { width: 540.0, height: 720.0, points_per_mm: 6.0, hinge: None, cutouts: vec![] });
+        assert_eq!(k.picture().bar.height, 0.0, "the island holds the controls");
     }
 
     #[test]

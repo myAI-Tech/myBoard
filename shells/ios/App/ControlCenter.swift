@@ -23,6 +23,8 @@ struct ControlCenter: View {
     @Binding var showIsland: Bool
     let close: () -> Void
     @State private var tab = Tab.controls
+    /// The hold keys' legend is showing in place of the tab's contents.
+    @State private var showLegend = false
 
     /// What the panel shows.
     enum Tab: CaseIterable {
@@ -78,11 +80,26 @@ struct ControlCenter: View {
 
     @ViewBuilder private var content: some View {
         VStack(alignment: .leading, spacing: 16) {
+            if showLegend {
+                legend
+            } else {
+                tabContents
+            }
+        }
+        .padding(16)
+    }
+
+    @ViewBuilder private var tabContents: some View {
+        VStack(alignment: .leading, spacing: 16) {
             switch tab {
             case .controls:
                 toggles
                 rows
                 pills
+                Button { showLegend = true } label: {
+                    Pill(symbol: "info.circle", title: "Hold keys", detail: "What the coloured corners do")
+                }
+                .buttonStyle(.plain)
             case .arrange:
                 ArrangeTab(model: model, close: close)
             case .screens:
@@ -91,7 +108,39 @@ struct ControlCenter: View {
                 pro
             }
         }
-        .padding(16)
+    }
+
+    /// The hold keys, like a glossary (core/src/holds.rs): each key's cap with its coloured
+    /// corner, and what holding it does.
+    private var legend: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            HStack {
+                Button { showLegend = false } label: { Label("Back", systemImage: "chevron.left") }
+                    .buttonStyle(.plain)
+                Spacer()
+                Text("Hold keys").font(.headline)
+                Spacer()
+            }
+            Text("Hold one of these a moment, alone, and it does this instead of typing.")
+                .font(.caption).foregroundStyle(.secondary)
+            ForEach(Array(holdLegend().enumerated()), id: \.offset) { _, line in
+                HStack(spacing: 12) {
+                    Text(line.key)
+                        .font(.callout.monospaced())
+                        .frame(width: 48, height: 36)
+                        .background(RoundedRectangle(cornerRadius: 7).fill(.white.opacity(0.1)))
+                        .overlay {
+                            HoldCorner(radius: 7, arm: 7)
+                                .stroke(line.colour.color, style: StrokeStyle(lineWidth: 2, lineCap: .round))
+                                .padding(1.5)
+                        }
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(line.does).font(.callout)
+                        Text(line.colour.meaning).font(.caption2).foregroundStyle(.secondary)
+                    }
+                }
+            }
+        }
     }
 
     // MARK: The tabs
@@ -112,7 +161,7 @@ struct ControlCenter: View {
     private var tabRail: some View {
         VStack(spacing: 8) {
             ForEach(Tab.allCases, id: \.self) { t in
-                Button { tab = t } label: {
+                Button { tab = t; showLegend = false } label: {
                     VStack(spacing: 3) {
                         Image(systemName: t.symbol).font(.system(size: 18, weight: .medium))
                         Text(t.title).font(.system(size: 9)).lineLimit(1).minimumScaleFactor(0.7)
@@ -133,7 +182,7 @@ struct ControlCenter: View {
     private var tabRow: some View {
         HStack(spacing: 6) {
             ForEach(Tab.allCases, id: \.self) { t in
-                Button { tab = t } label: {
+                Button { tab = t; showLegend = false } label: {
                     Label(t.title, systemImage: t.symbol)
                         .labelStyle(.titleAndIcon)
                         .font(.caption.bold())

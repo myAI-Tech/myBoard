@@ -28,6 +28,7 @@
 
 use crate::dsl::{LayerName, Layers};
 use crate::geometry::Point;
+use crate::holds::{HOLD_ACTION, Holds};
 use crate::keys::{KeyId, Modifiers};
 use crate::layout::Zone;
 use crate::protocol::{Message, MouseButton};
@@ -148,7 +149,8 @@ impl Tuning {
 enum Finger {
     /// Holding a key. `sent` is the key actually sent after layers; `shift` says what a layer
     /// does to Shift (`?` is Shift + `/`). `start`/`last` spot a two-finger drag on keys.
-    /// `waiting`: a handle key (G, H, 1, 0) not typed yet (see [`is_handle_key`]).
+    /// `waiting`: a handle key (G, H, 1, 0) or a hold key (see [`crate::holds`]) not typed
+    /// yet (see [`is_handle_key`]); on Sym, held alone since it went down.
     Key {
         key: KeyId,
         sent: KeyId,
@@ -204,6 +206,8 @@ pub struct InputState {
     last_pointer_time: f64,
     /// Most fingers on the trackpad during this gesture (two-finger tap = right click).
     gesture_fingers: usize,
+    /// Keys that do something else held a moment alone (Sym: emoji).
+    pub holds: Holds,
 }
 
 impl Default for InputState {
@@ -228,6 +232,7 @@ impl InputState {
             last_sample_time: None,
             last_pointer_time: 0.0,
             gesture_fingers: 0,
+            holds: Holds::builtin(),
         }
     }
 
@@ -502,6 +507,26 @@ impl InputState {
     }
 
     fn tick(&mut self, t: f64) -> Vec<Output> {
+        // A hold key held alone long enough does its hold action, and types nothing. (Sym
+        // switched its layer on going down: held, that's undone.)
+        let held: Vec<(u32, KeyId, Action)> = self
+            .fingers
+            .iter()
+            .filter_map(|(&id, f)| match *f {
+                Finger::Key { key, waiting: true, down_at, .. } if t - down_at >= HOLD_ACTION => {
+                    self.holds.action(key).map(|a| (id, key, a))
+                }
+                _ => None,
+            })
+            .collect();
+        let mut out = Vec::new();
+        for (id, key, action) in held {
+            if key == KeyId::Sym {
+                self.sym = !self.sym;
+            }
+            self.fingers.insert(id, Finger::Ignored);
+            out.extend(self.act(action));
+        }
         // A handle key held alone long enough is typed (and then repeats like any key).
         let long_waiting: Vec<KeyId> = self
             .fingers
@@ -511,9 +536,26 @@ impl InputState {
                 _ => None,
             })
             .collect();
-        let mut typed = self.type_waiting(t, |_, k, _| long_waiting.contains(&k));
-        typed.extend(self.tick_held(t));
-        typed
+        out.extend(self.type_waiting(t, |_, k, _| long_waiting.contains(&k)));
+        out.extend(self.tick_held(t));
+        out
+    }
+
+    /// One press of `action`, now: a key or chord goes down and up, a swipe or media key once.
+    fn act(&self, action: Action) -> Vec<Output> {
+        let (key, add) = match action {
+            Action::Swipe(direction) => {
+                return vec![Output::Send(Message::Swipe { fingers: 3, direction }), Output::Haptic];
+            }
+            Action::Media(key) => return vec![Output::Send(Message::Media { key }), Output::Haptic],
+            Action::Key(k) => (k, Modifiers::NONE),
+            Action::Chord(k, m) => (k, m),
+        };
+        let mods = self.modifiers() | add;
+        let mut out: Vec<Output> =
+            key.usage().map_or_else(Vec::new, |u| vec![key_msg(u, mods, true), key_msg(u, mods, false)]);
+        out.push(Output::Haptic);
+        out
     }
 
     fn tick_held(&mut self, t: f64) -> Vec<Output> {
@@ -641,7 +683,8 @@ impl InputState {
                     last_repeat: t,
                     start: p,
                     last: p,
-                    waiting: false,
+                    // Sym with a hold action: held alone, it does that instead (see `tick`).
+                    waiting: self.holds.action(k).is_some(),
                 };
                 self.fingers.insert(id, finger);
                 vec![Output::Haptic]
@@ -651,7 +694,8 @@ impl InputState {
                 // Keys waiting to be typed go down first, so the order holds; a handle key's
                 // partner keeps waiting with it.
                 let mut out = self.type_waiting(t, |_, w, _| Some(w) != partner(k));
-                let waiting = is_handle_key(k) && sent == k;
+                // A handle key or a hold key waits (only as itself, not as a layer's symbol).
+                let waiting = (is_handle_key(k) || self.holds.action(k).is_some()) && sent == k;
                 let finger =
                     Finger::Key { key: k, sent, shift, down_at: t, last_repeat: t, start: p, last: p, waiting };
                 self.fingers.insert(id, finger);
@@ -1098,6 +1142,42 @@ mod tests {
         run(&mut s, touch(1, Began, 0.0, 0.0, 0.0, k(KeyId::G)));
         assert_eq!(run(&mut s, Event::Tick(0.65)), [key(g, NONE, true)]);
         assert!(!run(&mut s, Event::Tick(1.2)).is_empty(), "repeats");
+    }
+
+    #[test]
+    fn a_hold_key_held_alone_does_its_hold_action_and_types_nothing() {
+        let (w, e, space) = (0x1A, 0x08, 0x2C);
+        let k = |key| Zone::Key(key);
+        let cmd = Modifiers::COMMAND;
+        // A tap on W types w as it lifts; rolling into E keeps the order.
+        let mut s = InputState::default();
+        assert!(run(&mut s, touch(1, Began, 0.0, 0.0, 0.0, k(KeyId::W))).is_empty());
+        assert_eq!(run(&mut s, touch(1, Ended, 0.0, 0.0, 0.1, k(KeyId::W))), [key(w, NONE, true), key(w, NONE, false)]);
+        run(&mut s, touch(1, Began, 0.0, 0.0, 1.0, k(KeyId::W)));
+        assert_eq!(run(&mut s, touch(2, Began, 0.0, 0.0, 1.05, k(KeyId::E))), [key(w, NONE, true), key(e, NONE, true)]);
+        // Held alone: Search (Cmd+Space), once, and no w on lifting.
+        let mut s = InputState::default();
+        run(&mut s, touch(1, Began, 0.0, 0.0, 0.0, k(KeyId::W)));
+        assert!(run(&mut s, Event::Tick(0.3)).is_empty(), "not yet");
+        assert_eq!(run(&mut s, Event::Tick(0.5)), [key(space, cmd, true), key(space, cmd, false)]);
+        assert!(run(&mut s, Event::Tick(1.5)).is_empty(), "no repeat");
+        assert!(run(&mut s, touch(1, Ended, 0.0, 0.0, 1.6, k(KeyId::W))).is_empty());
+        // Sym held alone: the emoji picker, and the symbol layer goes back off.
+        let mut s = InputState::default();
+        run(&mut s, touch(1, Began, 0.0, 0.0, 0.0, k(KeyId::Sym)));
+        assert!(s.sym);
+        let ctrl_cmd = Modifiers::CONTROL | Modifiers::COMMAND;
+        assert_eq!(run(&mut s, Event::Tick(0.5)), [key(space, ctrl_cmd, true), key(space, ctrl_cmd, false)]);
+        assert!(!s.sym, "holding wasn't a layer switch");
+        // Sym used for a symbol first: no emoji, however long it's held after.
+        let mut s = InputState::default();
+        run(&mut s, touch(1, Began, 0.0, 0.0, 0.0, k(KeyId::Sym)));
+        run(&mut s, touch(2, Began, 0.0, 0.0, 0.1, k(KeyId::A)));
+        run(&mut s, touch(2, Ended, 0.0, 0.0, 0.15, k(KeyId::A)));
+        assert!(run(&mut s, Event::Tick(1.0)).is_empty());
+        // With no hold keys, W types the moment it goes down, as before.
+        let mut s = InputState { holds: Holds::none(), ..InputState::default() };
+        assert_eq!(run(&mut s, touch(1, Began, 0.0, 0.0, 0.0, k(KeyId::W))), [key(w, NONE, true)]);
     }
 
     #[test]

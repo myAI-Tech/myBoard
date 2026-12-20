@@ -455,6 +455,14 @@ private struct KeyCap: View {
                     .lineLimit(1)
                     .padding(.horizontal, 3)
             }
+            // A hold key (core/src/holds.rs): a small coloured corner, top right.
+            .overlay {
+                if let hold = cap.hold {
+                    HoldCorner(radius: pitch * look.corner, arm: pitch * 0.16)
+                        .stroke(hold.color, style: StrokeStyle(lineWidth: 2, lineCap: .round))
+                        .padding(1.5)
+                }
+            }
             // A handle pair (G+H, 1+0) held together: a soft accent, so it's clear they're a combo.
             .overlay {
                 if cap.accent {
@@ -466,6 +474,44 @@ private struct KeyCap: View {
                 }
             }
             .place(cap.frame.rect, turned: cap.angle)
+    }
+}
+
+/// The top-right corner of a key's cap, following its rounding, with a short arm along each
+/// edge: the mark on a hold key.
+struct HoldCorner: Shape {
+    let radius: CGFloat
+    let arm: CGFloat
+
+    func path(in r: CGRect) -> Path {
+        let radius = min(radius, r.width / 2, r.height / 2)
+        var p = Path()
+        p.move(to: CGPoint(x: r.maxX - radius - arm, y: r.minY))
+        p.addLine(to: CGPoint(x: r.maxX - radius, y: r.minY))
+        p.addArc(center: CGPoint(x: r.maxX - radius, y: r.minY + radius), radius: radius,
+                 startAngle: .degrees(-90), endAngle: .degrees(0), clockwise: false)
+        p.addLine(to: CGPoint(x: r.maxX, y: r.minY + radius + arm))
+        return p
+    }
+}
+
+extension HoldColour {
+    /// The corner's colour: grey for the handles, yellow for the computer's own, blue for yours.
+    var color: Color {
+        switch self {
+        case .handle: .white.opacity(0.45)
+        case .system: Color(red: 1, green: 0.78, blue: 0.2)
+        case .yours: Color(red: 0.35, green: 0.62, blue: 1)
+        }
+    }
+
+    /// What the colour means, for the legend.
+    var meaning: String {
+        switch self {
+        case .handle: "Hold two together to move and size the keys"
+        case .system: "The computer's own"
+        case .yours: "Yours to set"
+        }
     }
 }
 
