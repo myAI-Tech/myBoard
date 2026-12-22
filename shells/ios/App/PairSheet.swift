@@ -4,6 +4,9 @@
 // code. Either way the code is checked by the core (SPAKE2): it never crosses the network,
 // and a wrong one is refused by the computer. A scan only fills in the form: you tap Pair.
 // Networks that block Bonjour can use the computer's address instead.
+//
+// Or no network at all: the Bluetooth switch makes the phone an ordinary Bluetooth keyboard,
+// paired from the computer's own settings (BluetoothKeyboard.swift).
 
 import SwiftUI
 
@@ -24,6 +27,7 @@ struct PairSheet: View {
         NavigationStack {
             Form {
                 pairedComputers
+                bluetooth
                 Section {
                     if Scanner.isAvailable {
                         Button { scanning = true } label: { Label("Scan the QR code", systemImage: "qrcode.viewfinder") }
@@ -55,7 +59,7 @@ struct PairSheet: View {
                 } footer: {
                     Text("Only if it isn't listed above. The computer shows its address when it starts.")
                 }
-                if case .connected = connection.status {
+                if case .connected = connection.status, !connection.bluetooth.isOn {
                     Button("Disconnect", role: .destructive) { connection.disconnect(); dismiss() }
                 }
             }
@@ -78,6 +82,7 @@ struct PairSheet: View {
                 }
                 .ignoresSafeArea()
             }
+            .onDisappear { connection.bluetooth.nearby.stopLooking() }
             .onAppear {
                 // Opened by a pairing link from outside the app: fill it in, don't pair yet.
                 if let link = connection.offered {
@@ -85,6 +90,52 @@ struct PairSheet: View {
                     fill(link)
                 }
             }
+        }
+    }
+
+    /// Bluetooth mode: the switch, how to pair, and which kind of computer it is.
+    @ViewBuilder private var bluetooth: some View {
+        let keyboard = connection.bluetooth
+        Section {
+            Toggle("Bluetooth keyboard", isOn: Binding(get: { keyboard.isOn }, set: { connection.useBluetooth($0) }))
+            if keyboard.isOn {
+                Text(connection.status.text).foregroundStyle(.secondary)
+                Picker("Computer", selection: Binding(get: { keyboard.kind }, set: { keyboard.kind = $0 })) {
+                    Text("Mac or iPad").tag(ComputerKind.mac)
+                    Text("Windows").tag(ComputerKind.windows)
+                    Text("Linux").tag(ComputerKind.linux)
+                }
+                if keyboard.computerCount > 1 {
+                    Button("Type on the other computer") { keyboard.switchComputer() }
+                }
+            }
+        } footer: {
+            Text(keyboard.isOn
+                ? "On the computer, open Bluetooth settings and connect to myBoard (it may show your phone's name). Then accept on this phone."
+                : "Works with any computer: nothing to install, and no Wi-Fi. Encrypted by Bluetooth's own pairing.")
+        }
+        if keyboard.isOn, keyboard.state == .waiting || keyboard.nearby.chosen != nil {
+            nearbyComputers(keyboard.nearby)
+        }
+    }
+
+    /// For a computer that doesn't list the phone: connect to it from here.
+    private func nearbyComputers(_ nearby: NearbyComputers) -> some View {
+        Section {
+            if !nearby.isLooking {
+                Button("Connect from this phone…") { nearby.look() }
+            } else if nearby.found.isEmpty {
+                Text("Looking…").foregroundStyle(.secondary)
+            }
+            ForEach(nearby.found) { c in
+                Button { nearby.connect(c) } label: {
+                    Label(c.name, systemImage: nearby.chosen == c.id ? "checkmark.circle.fill" : "desktopcomputer")
+                }
+            }
+        } header: {
+            Text("Not in the computer's list?")
+        } footer: {
+            Text("A Mac on your own Apple Account hides this phone. Keep its Bluetooth settings open and connect from here.")
         }
     }
 
@@ -96,6 +147,7 @@ struct PairSheet: View {
                 ForEach(names, id: \.self) { name in
                     let here = connection.computers.contains { $0.name == name }
                     Button {
+                        connection.useBluetooth(false)
                         connection.connect(named: name)
                         dismiss()
                     } label: {

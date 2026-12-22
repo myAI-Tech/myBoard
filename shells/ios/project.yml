@@ -71,6 +71,8 @@ targets:
         NSLocalNetworkUsageDescription: myBoard finds your computer on your local network and sends it your typing and pointer moves directly, encrypted. Nothing leaves your network.
         NSBonjourServices:
           - _myboard._tcp
+        # Bluetooth mode, and only once you switch it on (App/BluetoothKeyboard.swift).
+        NSBluetoothAlwaysUsageDescription: myBoard uses Bluetooth to be a keyboard and trackpad for a computer you pair with, without Wi-Fi. It's used only while Bluetooth mode is on.
         # Only for the back trackpad, and only when you switch it on: iOS lends apps the Duo's
         # outer screen while their camera is running (see App/BackCamera.swift).
         NSCameraUsageDescription: "myBoard uses the camera for two things: the rear trackpad on an open iPhone Duo (iOS lends an app the outer screen only while its camera is running) and scanning the pairing code on your computer. It runs at the lowest resolution and frame rate, shows a live preview the whole time, and records, saves and sends nothing."
