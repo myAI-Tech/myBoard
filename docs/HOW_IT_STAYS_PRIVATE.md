@@ -7,6 +7,10 @@ the code lives, if you want to check.
 
 For the list of promises and the test behind each one, see [PRIVACY.md](PRIVACY.md).
 
+This page is about connecting over your network. **Bluetooth mode** is different: the phone is
+an ordinary Bluetooth keyboard, protected by Bluetooth's own pairing and encryption rather than
+the steps below ([PRIVACY.md](PRIVACY.md), row 14).
+
 ## The short version
 
 1. **The first time**, your computer shows a 6-digit code and you type it on your phone. The

@@ -18,9 +18,9 @@ stub.
 The aim is no software on the computer: pair the phone and it works as a keyboard and
 trackpad on a Mac, Windows or Linux machine.
 
-iOS can't do that alone. Apps can't present themselves as a Bluetooth keyboard or mouse,
-because Core Bluetooth won't advertise the HID-over-GATT service (0x1812). So something on
-the computer's side has to translate. There are two choices:
+When this was written we thought iOS couldn't do that alone. It can, in a way Apple doesn't
+promise to keep: see [BLUETOOTH.md](BLUETOOTH.md). The routes below don't depend on that:
+something on the computer's side translates. There are two choices:
 
 | Route | Computer needs | Works on |
 | --- | --- | --- |

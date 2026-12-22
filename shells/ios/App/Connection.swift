@@ -4,6 +4,9 @@
 // (`_myboard._tcp`, local network only) and NWConnection is the socket. Everything that goes
 // over it comes from `Link` (generated from the Rust core): pairing, the encrypted channel,
 // sealing each event. This file never looks inside the bytes.
+//
+// In Bluetooth mode (BluetoothKeyboard.swift) events go there instead: the search goes on, so
+// you can switch back, but nothing on the network is connected to.
 
 import Foundation
 import Network
@@ -19,6 +22,8 @@ final class Connection {
         case connecting(String)
         case connected(String)
         case failed(String)
+        /// Bluetooth mode, before a computer connects (or why it can't).
+        case bluetooth(String)
         /// iOS's Local Network permission is off.
         case localNetworkDenied
 
@@ -29,6 +34,7 @@ final class Connection {
             case .connecting(let name): "Connecting to \(name)…"
             case .connected(let name): "Connected to \(name)"
             case .failed(let why): why
+            case .bluetooth(let news): news
             case .localNetworkDenied: "Local Network access is off"
             }
         }
@@ -47,14 +53,16 @@ final class Connection {
     /// The last ping's round trip, milliseconds.
     private(set) var roundTripMS: Double?
     /// Paused: nothing is sent at all (the link stays up).
-    var paused = false
+    var paused = false { didSet { if paused { bluetooth.letGo() } } }
+    /// The phone as an ordinary Bluetooth keyboard, with nothing on the computer.
+    let bluetooth = BluetoothKeyboard()
     /// A pairing link that arrived from outside the app (the system camera, a tapped link):
     /// the pairing sheet opens filled in, and you still tap Pair.
     var offered: PairLink?
     /// Computers this phone has a key for, by name.
     var paired: [String] { Keychain.computers() }
     /// The computer connected (or connecting) now.
-    var currentName: String? { current?.name }
+    var currentName: String? { bluetooth.isOn ? "Bluetooth" : current?.name }
 
     @ObservationIgnored private var browser: NWBrowser?
     @ObservationIgnored private var socket: NWConnection?
@@ -77,9 +85,11 @@ final class Connection {
     func start() {
         guard browser == nil else { return }
         Keychain.shareNames() // the widgets learn computers paired before they existed
+        bluetooth.onChange = { [weak self] in self?.showBluetooth() }
+        if BluetoothKeyboard.wasOn { bluetooth.start() }
         let b = NWBrowser(for: .bonjour(type: "_myboard._tcp", domain: "local."), using: Self.parameters)
         b.stateUpdateHandler = { [weak self] state in
-            guard let self else { return }
+            guard let self, !bluetooth.isOn else { return }
             if case .waiting(let e) = state, Self.isPolicyDenied(e) { status = .localNetworkDenied }
             if case .failed(let e) = state { status = Self.isPolicyDenied(e) ? .localNetworkDenied : .failed("Can't search the network.") }
         }
@@ -89,20 +99,48 @@ final class Connection {
                 if case .service(let name, _, _, _) = r.endpoint { return Computer(name: name, endpoint: r.endpoint) }
                 return nil
             }.sorted { $0.name < $1.name }
-            guard socket == nil else { return }
-            // A computer we paired with before: connect by itself, the default one first.
-            // Otherwise say we found one.
-            let paired = computers.filter { Keychain.key(for: $0.name) != nil }
-            if let known = paired.first(where: { $0.name == Shared.defaultComputer }) ?? paired.first {
-                connect(known)
-            } else if let first = computers.first {
-                status = .found(first.name)
-            } else {
-                status = .searching
-            }
+            guard socket == nil, !bluetooth.isOn else { return }
+            connectToKnown()
         }
         b.start(queue: .main)
         browser = b
+    }
+
+    /// A computer we paired with before: connect by itself, the default one first. Otherwise
+    /// say we found one.
+    private func connectToKnown() {
+        let paired = computers.filter { Keychain.key(for: $0.name) != nil }
+        if let known = paired.first(where: { $0.name == Shared.defaultComputer }) ?? paired.first {
+            connect(known)
+        } else if let first = computers.first {
+            status = .found(first.name)
+        } else {
+            status = .searching
+        }
+    }
+
+    // MARK: Bluetooth mode
+
+    /// Switch between Bluetooth and the network.
+    func useBluetooth(_ on: Bool) {
+        guard on != bluetooth.isOn else { return }
+        if on {
+            disconnect()
+            bluetooth.start()
+        } else {
+            bluetooth.stop()
+            retry() // a fresh search, which also reports a missing Local Network permission
+        }
+    }
+
+    private func showBluetooth() {
+        switch bluetooth.state {
+        case .off: break // the network says what's next
+        case .starting: status = .bluetooth("Starting Bluetooth…")
+        case .waiting: status = .bluetooth("Bluetooth: waiting for a computer")
+        case .connected: status = .connected("Bluetooth")
+        case .unavailable(let why): status = .bluetooth(why)
+        }
     }
 
     /// The error iOS gives when Local Network access is denied.
@@ -136,15 +174,17 @@ final class Connection {
     /// Called when the app opens from a widget, and whenever it comes back to the front: the
     /// switcher widget may have changed the default meanwhile.
     func useDefault(_ name: String? = nil) {
-        guard let name = name ?? Shared.defaultComputer, Keychain.key(for: name) != nil,
+        guard !bluetooth.isOn, let name = name ?? Shared.defaultComputer, Keychain.key(for: name) != nil,
               name != currentName else { return }
         Shared.defaultComputer = name
         // Not found on the network yet: the search connects to the default when it is.
         if computers.contains(where: { $0.name == name }) { connect(named: name) }
     }
 
-    /// Switch to another paired computer, and make it the default.
+    /// Switch to another paired computer, and make it the default. Not in Bluetooth mode:
+    /// turning the phone mustn't move your typing off the computer it's going to.
     func connect(named name: String) {
+        guard !bluetooth.isOn else { return }
         Shared.defaultComputer = name
         WidgetReload.all()
         guard let c = computers.first(where: { $0.name == name }) else {
@@ -181,6 +221,7 @@ final class Connection {
 
     /// Opens a socket and, once it's ready, writes the link's first bytes.
     private func open(_ computer: Computer, start: @escaping (Link) throws -> Data) {
+        bluetooth.stop() // pairing or connecting over the network ends Bluetooth mode
         disconnect()
         let link = Link()
         self.link = link
@@ -241,8 +282,9 @@ final class Connection {
 
     /// Sends one event: sealed by the core, or dropped if not connected or paused.
     func send(_ event: Event) {
-        guard !paused, let bytes = link.send(event: event) else { return }
-        write(bytes)
+        guard !paused else { return }
+        if bluetooth.isOn { return bluetooth.send(event) }
+        if let bytes = link.send(event: event) { write(bytes) }
     }
 
     private func write(_ data: Data) {

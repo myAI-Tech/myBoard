@@ -77,6 +77,9 @@ pub enum Output {
     Send(Message),
     /// A small haptic tick (a key went down).
     Haptic,
+    /// A slide across the letters (swipe typing), finger down to lift: the app finds the
+    /// word it spells (`crate::glide::decode`, which needs the keys' places) and types it.
+    Glide(Vec<Point>),
     /// Switch to the next quick style (a hold key or button set to [`Action::NextStyle`]).
     /// The app changes its own arrangement; nothing goes to the computer.
     NextStyle,
@@ -112,6 +115,10 @@ pub struct Tuning {
     /// Shift as a toggle: a tap shifts the next key only (two taps still lock caps), instead
     /// of shifting only while it's held.
     pub shift_toggles: bool,
+    /// Swipe typing: a finger sliding from a letter across the others types a word
+    /// ([`Output::Glide`], [`crate::glide`]). Letters then type as they lift (or as the next
+    /// key goes down), so a slide never types its first letter.
+    pub glide: bool,
 }
 
 impl Default for Tuning {
@@ -131,6 +138,7 @@ impl Default for Tuning {
             stick_full: 18.0,
             stick_speed: 1400.0,
             shift_toggles: false,
+            glide: false,
         }
     }
 }
@@ -165,6 +173,9 @@ enum Finger {
         last: Point,
         waiting: bool,
     },
+    /// Sliding across the letters to type a word (swipe typing); its track is in
+    /// `InputState::glide_path`.
+    Glide,
     /// On the space bar. It types when it lifts; held still for `hold_to_trackpad` it turns
     /// the keys into a trackpad instead (as holding the space bar does on iPhone).
     Space { down_at: f64, start: Point, last: Point },
@@ -222,6 +233,8 @@ pub struct InputState {
     pub latched: Modifiers,
     /// How many fingers the Fingers bubble makes another finger count as.
     pub bubble_fingers: u8,
+    /// The track of the finger swipe typing (`Finger::Glide`), down to now.
+    glide_path: Vec<Point>,
 }
 
 impl Default for InputState {
@@ -249,6 +262,7 @@ impl InputState {
             holds: Holds::builtin(),
             latched: Modifiers::NONE,
             bubble_fingers: 3,
+            glide_path: Vec::new(),
         }
     }
 
@@ -740,8 +754,10 @@ impl InputState {
                 // Keys waiting to be typed go down first, so the order holds; a handle key's
                 // partner keeps waiting with it.
                 let mut out = self.type_waiting(t, |_, w, _| Some(w) != partner(k));
-                // A handle key or a hold key waits (only as itself, not as a layer's symbol).
-                let waiting = (is_handle_key(k) || self.holds.action(k).is_some()) && sent == k;
+                // A handle key or a hold key waits (only as itself, not as a layer's symbol); with
+                // swipe typing on, so does every letter, in case it starts a slide.
+                let glides = self.tuning.glide && k.letter().is_some();
+                let waiting = (is_handle_key(k) || self.holds.action(k).is_some() || glides) && sent == k;
                 let finger =
                     Finger::Key { key: k, sent, shift, down_at: t, last_repeat: t, start: p, last: p, waiting };
                 self.fingers.insert(id, finger);
@@ -833,6 +849,24 @@ impl InputState {
                 }
                 vec![self.pointer(p.x - last.x, p.y - last.y)]
             }
+            Finger::Glide => {
+                if self.glide_path.last().is_none_or(|l| l.distance(p) >= 1.0) {
+                    self.glide_path.push(p);
+                }
+                Vec::new()
+            }
+            // Swipe typing: a letter not typed yet, alone, slid off well past a tap's wobble,
+            // starts a slide.
+            Finger::Key { key, waiting: true, start, .. }
+                if self.tuning.glide
+                    && key.letter().is_some()
+                    && p.distance(start) > threshold * 3.0
+                    && !self.fingers.iter().any(|(&o, f)| o != id && matches!(f, Finger::Key { .. })) =>
+            {
+                self.fingers.insert(id, Finger::Glide);
+                self.glide_path = vec![start, p];
+                Vec::new()
+            }
             Finger::Key { key, sent, start, waiting, .. } => {
                 if let Some(Finger::Key { last, .. }) = self.fingers.get_mut(&id) {
                     *last = p;
@@ -896,6 +930,11 @@ impl InputState {
                 vec![Output::Haptic]
             }
             Finger::Bubble { .. } | Finger::Swiping { .. } => Vec::new(),
+            // A slide across the letters: its track, for the app to find the word.
+            Finger::Glide => {
+                let path = std::mem::take(&mut self.glide_path);
+                if cancelled { Vec::new() } else { vec![Output::Glide(path), Output::Haptic] }
+            }
             Finger::Key { key, .. } if key.is_layer_toggle() => Vec::new(),
             // A handle key that never became a handle: typed now, down and up. One that did (its
             // touch cancelled as the drag began) was never typed.
@@ -1003,7 +1042,7 @@ mod tests {
         out.into_iter()
             .filter_map(|o| match o {
                 Output::Send(m) => Some(m),
-                Output::Haptic | Output::NextStyle => None,
+                Output::Haptic | Output::NextStyle | Output::Glide(_) => None,
             })
             .collect()
     }
@@ -1275,6 +1314,30 @@ mod tests {
         // With no hold keys, W types the moment it goes down, as before.
         let mut s = InputState { holds: Holds::none(), ..InputState::default() };
         assert_eq!(run(&mut s, touch(1, Began, 0.0, 0.0, 0.0, k(KeyId::W))), [key(w, NONE, true)]);
+    }
+
+    #[test]
+    fn a_slide_across_the_letters_hands_over_its_track_once_and_keeps_none() {
+        let k = |key| Zone::Key(key);
+        let mut s = InputState::new(Tuning { glide: true, ..Tuning::default() });
+        // Down on H: nothing typed yet, in case it slides.
+        assert!(run(&mut s, touch(1, Began, 0.0, 0.0, 0.0, k(KeyId::H))).is_empty());
+        for (i, x) in [10.0, 40.0, 80.0, 120.0].into_iter().enumerate() {
+            assert!(run(&mut s, touch(1, Phase::Moved, x, 2.0, 0.01 * (i + 1) as f64, k(KeyId::H))).is_empty());
+        }
+        let (next, out) = reduce(&s, &touch(1, Ended, 120.0, 2.0, 0.1, k(KeyId::H)), &layers());
+        s = next;
+        let Some(Output::Glide(track)) = out.first() else { panic!("the slide's track: {out:?}") };
+        assert_eq!(track.first(), Some(&Point::new(0.0, 0.0)));
+        assert_eq!(track.last(), Some(&Point::new(120.0, 2.0)));
+        // Nothing of it stays behind once handed over (privacy: nothing typed is kept).
+        assert!(s.glide_path.is_empty());
+        // A tap still types its letter, as it lifts.
+        run(&mut s, touch(2, Began, 0.0, 0.0, 1.0, k(KeyId::A)));
+        assert_eq!(
+            run(&mut s, touch(2, Ended, 0.0, 0.0, 1.05, k(KeyId::A))),
+            [key(0x04, NONE, true), key(0x04, NONE, false)]
+        );
     }
 
     #[test]

@@ -11,6 +11,7 @@
 //! |--------------|---------------------------------------------------------------------|
 //! | `Keyboard`   | the board on screen: touches in, events out, plus what to draw      |
 //! | `Link`       | one connection to a computer: events in, bytes for the socket out   |
+//! | `HidKeyboard` | Bluetooth mode: events in, keyboard and mouse reports out         |
 //! | `Event`      | one thing to send: a key, pointer move, click, scroll or swipe      |
 //! | `isLocalAddress`, `isPairingCode` | small checks the app makes before dialling |
 //! | `readPairLink` | reads the computer's QR code                                       |
@@ -22,9 +23,11 @@
 //! `Mutex` and swap in the new state after every call. That swap is the only mutation, and it
 //! is the "thin imperative shell" around the pure core.
 
+mod hid;
 mod keyboard;
 mod link;
 
+pub use hid::*;
 pub use keyboard::*;
 pub use link::*;
 

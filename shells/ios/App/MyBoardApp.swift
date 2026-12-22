@@ -6,6 +6,7 @@
 //   TouchSurface.swift    hands every finger on the screen to the core
 //   KeyboardModel.swift   holds the core's Keyboard, runs the frame tick, forwards events
 //   Connection.swift      finds your computer (Bonjour) and moves bytes over the socket
+//   BluetoothKeyboard.swift  Bluetooth mode: an ordinary keyboard and mouse, no app needed
 //   PairSheet.swift       pair (scan the QR code or type the code) and switch computers
 //   Scanner.swift         scans the computer's pairing QR code (VisionKit, on the phone)
 //   Positions.swift      a computer for each way you hold it: open, closed, turned, flipped

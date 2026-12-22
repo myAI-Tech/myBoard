@@ -35,7 +35,7 @@ bytes, and ask the core what to do.
 | [`shells/macos/`](shells/macos/) | the Mac menu-bar app: runs the host, shows the pairing QR code. Install or update it with `./shells/macos/install.sh`; open it in Xcode with `./shells/macos/setup.sh` | [`shells/macos/README.md`](shells/macos/README.md) |
 | [`shells/icon/`](shells/icon/) | `make-icons.py`: draws the app icons (the smiling "my" keyboard: light, dark and tinted) into both apps' asset catalogs | the script's header |
 | [`hosts/macos/`](hosts/macos/) | `myboard-mac`, the Mac side. Run it with `cargo run -p myboard-mac` | [`hosts/macos/README.md`](hosts/macos/README.md) |
-| [`style/`](style/) | the shared look as plain files: `boards/*.toml` (layouts), `themes/default.toml` (colours, sizes, feel), `gestures.toml` (two-handed gestures) | [`docs/DSL.md`](docs/DSL.md) |
+| [`style/`](style/) | the shared look as plain files: `boards/*.toml` (layouts), `themes/default.toml` (colours, sizes, feel), `gestures.toml` (two-handed gestures), `words/en.txt` (swipe typing's word list, its source and licence in `words/README.md`) | [`docs/DSL.md`](docs/DSL.md) |
 | [`docs/`](docs/) | how things work and why (see below) | [`HOW_IT_STAYS_PRIVATE.md`](docs/HOW_IT_STAYS_PRIVATE.md) |
 | [`prototype/`](prototype/) | the original Swift prototype (Duo Keys) and its screenshots, kept as a reference until everything is ported | [`prototype/swift/README.md`](prototype/swift/README.md) |
 | `.github/workflows/` | CI: format, lint and test on Linux and macOS for every push | |
@@ -52,7 +52,7 @@ built for iOS and its Swift API), `shells/ios/myBoard.xcodeproj` (from `project.
 | `dsl` | reads and checks board files; which board each posture uses |
 | `theme` | reads and checks the theme file |
 | `layout` | (board, screen, camera and hinge) -> a rectangle for every key, and the pointing stick ringed round the closed Duo's camera |
-| `arrange` | the person's own arrangement on top: a mode (bridge, split, one hand, full screen), then moved, resized, split or joined, the thumb-arc shape (each half bent round its thumb), the one-handed arc (the whole board round one thumb, upright), the island round the closed Duo's camera, trackpad areas in the free glass |
+| `arrange` | the person's own arrangement on top: a mode (bridge, split, one hand, full screen, hex: a honeycomb), then moved, resized, split or joined, the thumb-arc shape (each half bent round its thumb), the one-handed arc (the whole board round one thumb, upright), the island round the closed Duo's camera, trackpad areas in the free glass |
 | `tiles` | the free glass round the keys, in spots (above, below, sides, between; never on the hinge): each holds a stack of up to three pieces (trackpad, Touch Bar with esc and F1 to F12, media keys, gesture keys, or nothing), the last dropping off first when space runs out; buttons are laid out in the grid that gives the biggest buttons |
 | `handles` | hold G+H (split or wider) or 1+0 (taller or shorter keys) and drag: arranging straight from the keys |
 | `face` | what each key's cap shows right now (layer, Shift) |
@@ -60,7 +60,10 @@ built for iOS and its Swift API), `shells/ios/myBoard.xcodeproj` (from `project.
 | `input` | the front screen: touches in, key presses and pointer moves out; the pointing stick steers while you lean on it |
 | `rearpad` | the open Duo's back screen as a trackpad: taps, scrolls, swipes, spreads |
 | `gestures` | what each two-handed spread does (from `style/gestures.toml`) |
+| `holds` | hold keys: Sym for emoji, Q for the next style, W and O yours; their corner colours and legend |
+| `glide` | swipe typing: a slide across the letters -> the word it spells, matched on the device against `style/words/en.txt` |
 | `protocol` | the wire format: each message as bytes |
+| `hid` | Bluetooth mode: the same events as standard keyboard, mouse and media reports |
 | `pairing` | the 6-digit code -> a strong shared key (SPAKE2) |
 | `pairlink` | the link in the computer's pairing QR code |
 | `channel` | the encrypted link on that key (Noise handshake, sealed frames) |
@@ -81,6 +84,7 @@ built for iOS and its Swift API), `shells/ios/myBoard.xcodeproj` (from `project.
 | [`docs/APP_REVIEW.md`](docs/APP_REVIEW.md) | the App Store review note: why a keyboard uses the camera, where Pro features are |
 | [`docs/REAR_TRACKPAD.md`](docs/REAR_TRACKPAD.md) | the open Duo's back screen as a trackpad, and two-handed gestures |
 | [`docs/DEVICE_NOTES.md`](docs/DEVICE_NOTES.md) | what real hardware taught us (read before touching the apps) |
+| [`docs/BLUETOOTH.md`](docs/BLUETOOTH.md) | Bluetooth mode: the phone as an ordinary keyboard, what iOS and Android allow, what to try |
 | [`docs/EXTERNAL_DEVICES.md`](docs/EXTERNAL_DEVICES.md) | building a device that receives myBoard (a USB dongle, an ESP32, a Pi): the protocols and the rules |
 | [`docs/BRIDGE.md`](docs/BRIDGE.md) | shipping the Mac app, and the prototype's earlier dongle notes |
 

@@ -48,6 +48,16 @@ final class KeyboardModel {
         }
     }
 
+    /// Swipe typing on every style: slide across the letters to type a word (core/src/glide.rs).
+    /// Always on in Hex.
+    var swipeTyping: Bool = UserDefaults.standard.bool(forKey: "swipeTyping") {
+        didSet {
+            UserDefaults.standard.set(swipeTyping, forKey: "swipeTyping")
+            keyboard.setSwipeTyping(on: swipeTyping)
+            picture = keyboard.picture()
+        }
+    }
+
     /// The styles holding Q goes round ("Next style", core/src/holds.rs), saved by name.
     /// Never chosen: the core's own (the sweep, Hex, the plain board).
     var quickStyles: [BoardMode] = [] {
@@ -60,6 +70,7 @@ final class KeyboardModel {
     private init() {
         keyboard = Keyboard(posture: .slab)
         keyboard.setShiftToggles(on: UserDefaults.standard.bool(forKey: "shiftToggles"))
+        keyboard.setSwipeTyping(on: UserDefaults.standard.bool(forKey: "swipeTyping"))
         if let saved = UserDefaults.standard.stringArray(forKey: "quickStyles") {
             keyboard.setQuickStyles(styles: saved.compactMap { name in BoardMode.all.first { "\($0)" == name } })
         }

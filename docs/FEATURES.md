@@ -12,7 +12,7 @@ There are two tiers:
   feature is free to try.
 
 Both tiers make the same privacy promise: what you type goes only between your device and
-your computer, over your own network, encrypted. No servers, no accounts, no analytics, and
+your computer, over your own network or Bluetooth, encrypted. No servers, no accounts, no analytics, and
 nothing you type is logged. Every one of those guarantees is backed by a test
 ([PRIVACY.md](PRIVACY.md), [HOW_IT_STAYS_PRIVATE.md](HOW_IT_STAYS_PRIVATE.md)).
 
@@ -26,7 +26,7 @@ devices. **Planned** isn't built yet.
 | Keyboard | a full keyboard with Shift, Fn, symbol and number layers, key repeat, caps lock | Ready |
 | Trackpad | move, click, scroll, drag; hold the space bar (or any row key) and the keys become a trackpad | Ready |
 | Pairing | scan a QR code or type a 6-digit code once; after that it connects by itself | Ready |
-| Encryption | every connection sealed end to end (SPAKE2 pairing, then Noise), local network only | Ready |
+| Encryption | every connection sealed end to end (SPAKE2 pairing, then Noise), local network only (Bluetooth mode uses Bluetooth's own encryption) | Ready |
 | Several computers | pair as many as you like and switch between them from the island or the menu | Ready |
 | Layouts for each device | iPhone, iPad and the Surface Duo (open, closed, thumbs), upright and sideways, each with its own board | Ready |
 | Arrange | move, size, split or join the board; edge handles to stretch it, pinch for a quick size | Ready |
@@ -38,6 +38,7 @@ devices. **Planned** isn't built yet.
 | Pointing stick | a ring round the camera (or where you put it) that steers the pointer | Ready |
 | Island | on the closed Duo, a pill round the camera showing the connection, opening into the controls | Ready |
 | Control centre | tabbed controls: Controls, Arrange, Screens, Pro | Ready |
+| Bluetooth keyboard | a backup for when there's no Wi-Fi: an ordinary Bluetooth keyboard and mouse for any computer, with nothing to install | Testing |
 | Mac host | a menu-bar app that types and points for your phone | Ready |
 | Windows and Linux hosts | the same host for Windows (SendInput) and Linux (libei) | Planned |
 
@@ -50,7 +51,7 @@ devices. **Planned** isn't built yet.
 | Bubbles | up to three floating discs: Fingers (swipe as 3 or 4 fingers, scroll as 2, drag as 1; slide on it to change the count) and modifier bubbles (hold or lock Shift, Ctrl+Alt, Cmd) | Testing |
 | Your own hold keys | choose what holding a key does (W searches and O takes a screenshot to start with), colour-coded | Testing (choosing your own: Planned) |
 | Back trackpad | the open Duo's outer screen as a trackpad from behind, with spread gestures for layers | Testing |
-| Swipe typing | slide across the letters to type a word, matched on the device against a built-in word list (nothing is sent anywhere) | Planned |
+| Swipe typing | slide across the letters to type a word, matched on the device against a built-in word list (nothing is sent anywhere or learned); always on in Hex, a toggle for every other style | Testing |
 | Hex clusters | media, function and gesture keys as honeycomb clusters in the Hex style | Testing |
 | Free-form pieces | put rows, trackpads and clusters anywhere on the glass and size them, like the home screen | Planned |
 | Chords | your own key combinations, one tap or one hold each | Planned |

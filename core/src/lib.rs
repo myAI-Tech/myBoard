@@ -19,6 +19,8 @@
 //! | [`input`]    | the touch reducer: (state, touch) -> (new state, messages to send)   |
 //! | [`rearpad`]  | the open Duo's back screen as a trackpad: taps, scrolls, swipes      |
 //! | [`gestures`] | reads `style/gestures.toml`: what each two-handed spread does        |
+//! | [`glide`]    | swipe typing: a slide across the letters -> the word, on the device  |
+//! | [`hid`]      | Bluetooth mode: the same events as a plain keyboard and mouse send them |
 //! | [`protocol`] | the wire format between phone and host, as bytes                     |
 //! | [`pairing`]  | 6-digit code -> a strong key both ends keep (SPAKE2)                 |
 //! | [`pairlink`] | the link in the computer's QR code: code, name, addresses           |
@@ -39,7 +41,9 @@ pub mod dsl;
 pub mod face;
 pub mod geometry;
 pub mod gestures;
+pub mod glide;
 pub mod handles;
+pub mod hid;
 pub mod holds;
 pub mod input;
 pub mod keys;
