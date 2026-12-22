@@ -9,7 +9,8 @@
 // device is held) and Pro. On the closed Duo the tabs stand in the camera's column, past its
 // status: sideways all along it (where the trackpad runs while the panel is shut), upright as
 // a short stack under the clock and battery, like Mail's controls. Elsewhere they're a row
-// across the panel's top.
+// across the panel's top. Sideways the panel itself is a narrow column beside that dock,
+// rising from it towards the trackpad's end; the open tab tapped again folds it back down.
 //
 // Nothing here decides anything: every switch reads and writes the same model and
 // arrangement the old menu did (core/src/tiles.rs `with_row`, core/src/arrange.rs for the
@@ -54,7 +55,13 @@ struct ControlCenter: View {
         // Beside the rail (on the side away from the camera), else at the top, beside the
         // camera's column (the clock and battery iOS draws there).
         let top = model.picture.besideCamera(CGRect(x: area.minX + 12, y: area.minY + 12, width: area.width - 24, height: 100))
-        let width = max(0, min(rail == nil ? top.width : area.width - 24 - (rail?.width ?? 0) - 12, 420))
+        // Sideways on the closed Duo the panel is a tall, narrow column right beside the tabs'
+        // dock, two toggles across, rising from the dock towards the trackpad end: it keeps to
+        // the camera's side of the glass instead of covering the keys.
+        let sideways = rail != nil && area.width > area.height
+        let low = (model.picture.menuButton?.rect.midY ?? 0) > area.midY
+        let widest = sideways ? 232 : 420
+        let width = max(0, min(rail == nil ? top.width : area.width - 24 - (rail?.width ?? 0) - 12, CGFloat(widest)))
         let x = rail.map { r in r.midX > area.midX ? r.minX - 12 - width / 2 : r.maxX + 12 + width / 2 } ?? top.midX
         ZStack(alignment: .topLeading) {
             // The glass behind dims; a tap there closes the panel.
@@ -71,11 +78,15 @@ struct ControlCenter: View {
                 }
             }
             .frame(width: width)
-            .frame(maxHeight: max(0, area.height - 24))
+            // Sideways it runs the glass's height, like the dock beside it.
+            .frame(minHeight: sideways ? max(0, area.height - 24) : nil, maxHeight: max(0, area.height - 24),
+                   alignment: .top)
             .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 28))
             .overlay(RoundedRectangle(cornerRadius: 28).strokeBorder(.white.opacity(0.12), lineWidth: 1))
             .offset(x: x - width / 2, y: area.minY + 12)
-            .transition(.scale(scale: 0.92, anchor: .top).combined(with: .opacity))
+            .transition(sideways
+                ? .move(edge: low ? .bottom : .top).combined(with: .opacity)
+                : .scale(scale: 0.92, anchor: .top).combined(with: .opacity))
         }
         .foregroundStyle(Color(model.look.legend))
         .environment(\.colorScheme, .dark)
@@ -172,7 +183,8 @@ struct ControlCenter: View {
     private var tabRail: some View {
         VStack(spacing: 8) {
             ForEach(Tab.allCases, id: \.self) { t in
-                Button { tab = t; showLegend = false } label: {
+                // The tab that's open, tapped again, folds the panel back into the dock.
+                Button { if tab == t { close() } else { tab = t; showLegend = false } } label: {
                     VStack(spacing: 3) {
                         Image(systemName: t.symbol).font(.system(size: 18, weight: .medium))
                         Text(t.title).font(.system(size: 9)).lineLimit(1).minimumScaleFactor(0.7)
