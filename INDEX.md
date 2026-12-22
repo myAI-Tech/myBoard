@@ -63,6 +63,7 @@ built for iOS and its Swift API), `shells/ios/myBoard.xcodeproj` (from `project.
 | `holds` | hold keys: Sym for emoji, Q for the next style, W and O yours; their corner colours and legend |
 | `glide` | swipe typing: a slide across the letters -> the word it spells, matched on the device against `style/words/en.txt` |
 | `protocol` | the wire format: each message as bytes |
+| `hid` | Bluetooth mode: the same events as standard keyboard, mouse and media reports |
 | `pairing` | the 6-digit code -> a strong shared key (SPAKE2) |
 | `pairlink` | the link in the computer's pairing QR code |
 | `channel` | the encrypted link on that key (Noise handshake, sealed frames) |
@@ -83,6 +84,7 @@ built for iOS and its Swift API), `shells/ios/myBoard.xcodeproj` (from `project.
 | [`docs/APP_REVIEW.md`](docs/APP_REVIEW.md) | the App Store review note: why a keyboard uses the camera, where Pro features are |
 | [`docs/REAR_TRACKPAD.md`](docs/REAR_TRACKPAD.md) | the open Duo's back screen as a trackpad, and two-handed gestures |
 | [`docs/DEVICE_NOTES.md`](docs/DEVICE_NOTES.md) | what real hardware taught us (read before touching the apps) |
+| [`docs/BLUETOOTH.md`](docs/BLUETOOTH.md) | Bluetooth mode: the phone as an ordinary keyboard, what iOS and Android allow, what to try |
 | [`docs/EXTERNAL_DEVICES.md`](docs/EXTERNAL_DEVICES.md) | building a device that receives myBoard (a USB dongle, an ESP32, a Pi): the protocols and the rules |
 | [`docs/BRIDGE.md`](docs/BRIDGE.md) | shipping the Mac app, and the prototype's earlier dongle notes |
 
