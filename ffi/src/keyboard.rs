@@ -800,6 +800,8 @@ impl State {
         let mut a = self.arranged.get(&self.posture).cloned().unwrap_or(Arrangement::DESIGNED);
         let at = a.mode.and_then(|m| styles.iter().position(|&s| s == m));
         a.mode = Some(at.map_or(first, |i| styles[(i + 1) % styles.len()]));
+        // Each style starts where it sits by itself, not where the last one was dragged.
+        (a.dx, a.dy) = (0.0, 0.0);
         self.arranged.insert(self.posture, a);
         self.relayout();
         true

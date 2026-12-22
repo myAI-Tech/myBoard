@@ -182,9 +182,10 @@ extension Arrangement {
 }
 
 /// While arranging, the free glass is edited like the Mac's widgets: each piece in a spot
-/// shows its outline and a − badge to take it out, and a palette along the bottom holds every
-/// kind of piece. Drag one from the palette onto a spot to put it there, first by the keys;
-/// tap a row in the palette to put it just above the keys.
+/// shows its outline and a − badge to take it out, and the + in the Arrange bar opens a palette
+/// of every kind of piece, at the end of the glass away from the keys. Drag one from the
+/// palette onto a spot to put it there, first by the keys; tap a row in the palette to put it
+/// just above the keys.
 struct ArrangeSpots: View {
     let model: KeyboardModel
 
@@ -197,7 +198,7 @@ struct ArrangeSpots: View {
                 let index = tiles[..<i].filter { $0.spot == t.spot }.count
                 piece(t, index: index, shown: shown)
             }
-            palette
+            if model.showPalette { palette }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
     }
@@ -277,7 +278,8 @@ struct ArrangeSpots: View {
         .background(.ultraThinMaterial, in: Capsule())
         .overlay(Capsule().strokeBorder(.white.opacity(0.12), lineWidth: 1))
         .environment(\.colorScheme, .dark)
-        .position(x: area.midX, y: area.maxY - 52)
+        // At the end of the glass away from the keys, so it doesn't cover them or their handles.
+        .position(x: area.midX, y: model.picture.board.rect.midY > area.midY ? area.minY + 110 : area.maxY - 52)
     }
 }
 
@@ -441,7 +443,9 @@ struct ArrangeSurface: UIViewRepresentable {
             next.dx = a.dx + move.width
             next.dy = a.dy + move.height
             next.scale = min(1, max(0.5, a.scale * zoom))
-            next.mode = nil // moved or sized by hand: no longer one of the modes
+            // Moved or sized by hand: no longer one of the modes (One hand stays: it's a shape,
+            // and its sweep moves where it's dragged).
+            next.mode = a.mode == .oneHand ? .oneHand : nil
             model.arrange(next)
         }
 
@@ -556,11 +560,29 @@ struct ArrangeBar: View {
             Text("Drag to move, pull a handle to size").foregroundStyle(.secondary)
                 .lineLimit(1).minimumScaleFactor(0.6)
             Spacer(minLength: 4)
+            // Free: a plain flat board that goes and sizes wherever it's dragged, out of any
+            // style (the sweep, Hex). Tap again for the style it had.
+            Button { model.toggleFreeEdit() } label: {
+                Image(systemName: "arrow.up.and.down.and.arrow.left.and.right")
+                    .padding(6)
+                    .background(Circle().fill(model.freeEdit ? Color(model.look.accent) : .white.opacity(0.12)))
+                    .foregroundStyle(model.freeEdit ? .black : .white)
+            }
+            .accessibilityLabel("Free edit")
+            .accessibilityValue(model.freeEdit ? "On" : "Off")
+            // The pieces to add, like the widget gallery's +: hidden until wanted, so it never
+            // covers what's being edited.
+            Button { model.showPalette.toggle() } label: {
+                Image(systemName: model.showPalette ? "xmark" : "plus")
+                    .padding(6)
+                    .background(Circle().fill(.white.opacity(0.12)))
+            }
+            .accessibilityLabel(model.showPalette ? "Hide pieces" : "Add a piece")
             Menu {
                 // The four modes first: the quick choice. Moving or sizing by hand after leaves it.
                 Picker("Mode", selection: Binding(
                     get: { model.arrangement.mode },
-                    set: { m in model.arrange(with: { $0.mode = m }) })) {
+                    set: { m in model.arrange(with: { $0.mode = m; $0.dx = 0; $0.dy = 0 }) })) {
                     ForEach(BoardMode.all, id: \.self) { Text($0.title).tag(Optional($0)) }
                 }
                 .pickerStyle(.inline) // a checkmark on the mode in use
@@ -595,7 +617,7 @@ struct ArrangeBar: View {
                 Label("Shape", systemImage: "slider.horizontal.3")
             }
             .fixedSize()
-            Button("Done") { model.arranging = false }.bold().fixedSize()
+            Button("Done") { model.arranging = false; model.showPalette = false }.bold().fixedSize()
         }
     }
 }
@@ -615,7 +637,7 @@ struct ArrangeTab: View {
             LazyVGrid(columns: [GridItem(.adaptive(minimum: 76), spacing: 10)], spacing: 14) {
                 ForEach(BoardMode.all, id: \.self) { mode in
                     RoundToggle(title: mode.title, symbol: mode.symbol, on: model.arrangement.mode == mode, accent: accent) {
-                        model.arrange(with: { $0.mode = $0.mode == mode ? nil : mode })
+                        model.arrange(with: { $0.mode = $0.mode == mode ? nil : mode; $0.dx = 0; $0.dy = 0 })
                     }
                 }
             }

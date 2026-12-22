@@ -191,7 +191,17 @@ pub fn arrange(l: &Layout, area: Rect, board_has_trackpad: bool, a: &Arrangement
                     rise: ONE_HAND_RISE * a.height.unwrap_or(1.0).clamp(0.75, 1.25),
                     shape: bounds(&l.keys).map_or(0.33, |b| b.height / b.width.max(1.0)),
                 };
-                joined_space(one_thumb_arc(&keys, area, arc_hand.unwrap_or(Side::Right), sweep))
+                // Then moved where it was dragged, and kept on the glass.
+                let swept = joined_space(one_thumb_arc(&keys, area, arc_hand.unwrap_or(Side::Right), sweep));
+                let swept = shift(&swept, a.dx, a.dy);
+                match bounds(&swept) {
+                    Some(b) => shift(
+                        &swept,
+                        back_inside(b.x, b.width, area.x, area.width),
+                        back_inside(b.y, b.height, area.y, area.height),
+                    ),
+                    None => swept,
+                }
             }
             _ if a.fan == Some(true) => {
                 let fanned = fan(&keys, area, l.hinge.filter(|_| panel_hinge), scale * width, scale * height, bend);
@@ -556,17 +566,10 @@ fn with_mode(l: &Layout, area: Rect, a: &Arrangement) -> Arrangement {
         }
         // Upright with no hinge: the one-handed arc (`one_thumb_arc`), joined, full size, with
         // the glass above it as trackpad.
-        Mode::OneHand if upright(l, area) => Arrangement {
-            gap: Some(0.0),
-            scale: 1.0,
-            width: None,
-            height: None,
-            fan: None,
-            dx: 0.0,
-            dy: 0.0,
-            trackpad: Some(true),
-            ..*a
-        },
+        // (Moved where it's dragged: `dx`, `dy` stay.)
+        Mode::OneHand if upright(l, area) => {
+            Arrangement { gap: Some(0.0), scale: 1.0, width: None, height: None, fan: None, trackpad: Some(true), ..*a }
+        }
         Mode::OneHand => {
             // About half the screen, but keys never below ONE_HAND_SMALLEST of full size: on a
             // narrow screen the board takes more than half rather than shrinking to slivers.
@@ -798,6 +801,29 @@ mod tests {
         }
         // The halves mirror: the left leans one way, the right the other.
         assert!(key(KeyId::C).angle * key(KeyId::M).angle < 0.0);
+    }
+
+    #[test]
+    fn the_one_thumb_sweep_moves_where_its_dragged_and_stays_on_the_glass() {
+        let lib = Library::builtin();
+        let screen = Screen { size: Size::new(540.0, 720.0), points_per_mm: 6.0, hinge: None };
+        // (The camera at the top right: its ring makes the closed Duo's board a sweep.)
+        let l = layout::layout(lib.board("duo-closed").unwrap(), &screen, &[Rect::new(470.0, 8.0, 40.0, 40.0)]);
+        let area = Rect::new(0.0, 0.0, 540.0, 720.0);
+        for mode in [None, Some(Mode::OneHand)] {
+            let at = |dx: f64, dy: f64| {
+                arrange(&l, area, true, &Arrangement { mode, dx, dy, ..Arrangement::default() }).board
+            };
+            let (still, up, right) = (at(0.0, 0.0), at(0.0, -120.0), at(30.0, 0.0));
+            assert!(
+                (up.y - (still.y - 120.0)).abs() < 1e-6,
+                "{mode:?}: up, as far as it was dragged: {still:?} {up:?}"
+            );
+            assert!(right.x >= still.x, "{mode:?}: towards the right, as far as the glass allows");
+            // Never off the glass, however far it's dragged.
+            let far = at(900.0, -2000.0);
+            assert!(far.x >= area.x - 1e-6 && far.max_x() <= area.max_x() + 1e-6 && far.y >= area.y - 1e-6);
+        }
     }
 
     #[test]

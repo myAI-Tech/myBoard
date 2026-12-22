@@ -35,6 +35,26 @@ final class KeyboardModel {
     var rearTrackpad: Bool { if case .outerScreen = backPad { true } else { false } }
     /// Arranging the board (moving, resizing, splitting): touches arrange instead of type.
     var arranging = false
+    /// While arranging: the palette of pieces to add is open (the Arrange bar's +).
+    var showPalette = false
+    /// The style the board had before Free edit, to go back to.
+    @ObservationIgnored private var beforeFree: (mode: BoardMode?, fan: Bool?)?
+
+    /// Free edit: a plain flat board, moved and sized wherever it's dragged, out of any style
+    /// (no mode, no arc or sweep).
+    var freeEdit: Bool { arrangement.mode == nil && arrangement.fan == false }
+
+    /// Into Free edit, or back to the style the board had before it.
+    func toggleFreeEdit() {
+        if freeEdit {
+            let before = beforeFree ?? (mode: nil, fan: nil)
+            arrange(with: { $0.mode = before.mode; $0.fan = before.fan; $0.dx = 0; $0.dy = 0 })
+            beforeFree = nil
+        } else {
+            beforeFree = (arrangement.mode, arrangement.fan)
+            arrange(with: { $0.mode = nil; $0.fan = false })
+        }
+    }
 
     @ObservationIgnored let keyboard: Keyboard
     @ObservationIgnored private var frameTimer: CADisplayLink?

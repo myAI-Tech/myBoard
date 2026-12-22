@@ -6,9 +6,10 @@
 // which icon) are pills that open a short list. Tap outside the panel to close it.
 //
 // Tabs pick what the panel shows: Controls, Arrange, Screens (which computer each way the
-// device is held) and Pro. Sideways on the closed Duo the tabs stand in the camera's column,
-// above (or below) its status, where the trackpad runs while the panel is shut; elsewhere
-// they're a row across the panel's top.
+// device is held) and Pro. On the closed Duo the tabs stand in the camera's column, past its
+// status: sideways all along it (where the trackpad runs while the panel is shut), upright as
+// a short stack under the clock and battery, like Mail's controls. Elsewhere they're a row
+// across the panel's top.
 //
 // Nothing here decides anything: every switch reads and writes the same model and
 // arrangement the old menu did (core/src/tiles.rs `with_row`, core/src/arrange.rs for the
@@ -147,14 +148,22 @@ struct ControlCenter: View {
 
     // MARK: The tabs
 
-    /// Sideways on the closed Duo: the camera's column, from the glass's edge to its status
-    /// (core/src/arrange.rs `camera_column`, `status_by`). `nil` elsewhere.
+    /// On the closed Duo: the tabs stand in the camera's column, past the status iOS draws by
+    /// it (core/src/arrange.rs `camera_column`, `status_by`), and the panel sits beside them.
+    /// Sideways the rail runs the column's length; upright it's a short stack of pills just
+    /// under the clock and battery (above them, held upside down), as Mail's controls sit
+    /// there. `nil` on screens with no camera ring.
     private var railFrame: CGRect? {
         let area = model.picture.area.rect
-        guard area.width > area.height, let ring = model.picture.menuButton?.rect else { return nil }
+        guard let ring = model.picture.menuButton?.rect else { return nil }
         let status = ring.height * 3 + 12 // the ring and the status beside it, and a gap
         let low = ring.midY > area.midY
-        let (top, bottom) = low ? (area.minY + 12, ring.maxY - status) : (ring.minY + status, area.maxY - 12)
+        var (top, bottom) = low ? (area.minY + 12, ring.maxY - status) : (ring.minY + status, area.maxY - 12)
+        if area.height > area.width {
+            // Upright: as tall as the tabs need, by the status.
+            let stack = CGFloat(Tab.allCases.count) * 72 + 12
+            if low { top = max(top, bottom - stack) } else { bottom = min(bottom, top + stack) }
+        }
         guard bottom - top > 120 else { return nil }
         return CGRect(x: ring.midX - 32, y: top, width: 64, height: bottom - top)
     }
