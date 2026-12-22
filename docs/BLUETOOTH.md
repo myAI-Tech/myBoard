@@ -1,5 +1,8 @@
 # Bluetooth mode
 
+**A backup for when there's no Wi-Fi.** Wi-Fi with the myBoard app is the main way to connect: it's
+smoother, and Apple allows it. Bluetooth mode is off until you switch it on.
+
 The phone as an ordinary Bluetooth keyboard and mouse. Nothing is installed on the computer and
 no Wi-Fi is needed: the computer pairs with the phone from its own Bluetooth settings, and its
 built-in driver does the rest.
@@ -9,7 +12,7 @@ hasn't been tried yet: see [What to try](#what-to-try).
 
 ## Use it
 
-1. On the phone, open **Computers**, turn on **Bluetooth keyboard** and pick the kind of
+1. On the phone, open **Computers**, scroll to **No Wi-Fi?**, turn on **Bluetooth keyboard** and pick the kind of
    computer. iOS asks once for permission to use Bluetooth.
 2. On the computer, open Bluetooth settings and connect to **myBoard** (it may show your phone's
    name instead).

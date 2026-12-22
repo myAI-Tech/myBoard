@@ -27,7 +27,6 @@ struct PairSheet: View {
         NavigationStack {
             Form {
                 pairedComputers
-                bluetooth
                 Section {
                     if Scanner.isAvailable {
                         Button { scanning = true } label: { Label("Scan the QR code", systemImage: "qrcode.viewfinder") }
@@ -59,6 +58,7 @@ struct PairSheet: View {
                 } footer: {
                     Text("Only if it isn't listed above. The computer shows its address when it starts.")
                 }
+                bluetooth
                 if case .connected = connection.status, !connection.bluetooth.isOn {
                     Button("Disconnect", role: .destructive) { connection.disconnect(); dismiss() }
                 }
@@ -93,7 +93,7 @@ struct PairSheet: View {
         }
     }
 
-    /// Bluetooth mode: the switch, how to pair, and which kind of computer it is.
+    /// Bluetooth mode, the backup for when there's no Wi-Fi: the switch, how to pair, and which kind of computer it is.
     @ViewBuilder private var bluetooth: some View {
         let keyboard = connection.bluetooth
         Section {
@@ -109,10 +109,12 @@ struct PairSheet: View {
                     Button("Type on the other computer") { keyboard.switchComputer() }
                 }
             }
+        } header: {
+            Text("No Wi-Fi?")
         } footer: {
             Text(keyboard.isOn
                 ? "On the computer, open Bluetooth settings and connect to myBoard (it may show your phone's name). Then accept on this phone."
-                : "Works with any computer: nothing to install, and no Wi-Fi. Encrypted by Bluetooth's own pairing.")
+                : "A backup for when you have no Wi-Fi. Pairs like any Bluetooth keyboard, with nothing to install. Wi-Fi is smoother, and uses myBoard's own encryption.")
         }
         if keyboard.isOn, keyboard.state == .waiting || keyboard.nearby.chosen != nil {
             nearbyComputers(keyboard.nearby)

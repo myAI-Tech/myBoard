@@ -38,7 +38,7 @@ devices. **Planned** isn't built yet.
 | Pointing stick | a ring round the camera (or where you put it) that steers the pointer | Ready |
 | Island | on the closed Duo, a pill round the camera showing the connection, opening into the controls | Ready |
 | Control centre | tabbed controls: Controls, Arrange, Screens, Pro | Ready |
-| Bluetooth keyboard | an ordinary Bluetooth keyboard and mouse for any computer: nothing to install, no Wi-Fi | Testing |
+| Bluetooth keyboard | a backup for when there's no Wi-Fi: an ordinary Bluetooth keyboard and mouse for any computer, with nothing to install | Testing |
 | Mac host | a menu-bar app that types and points for your phone | Ready |
 | Windows and Linux hosts | the same host for Windows (SendInput) and Linux (libei) | Planned |
 
