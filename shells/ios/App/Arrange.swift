@@ -42,6 +42,8 @@ enum Arrangements {
         var bubbles: [SavedBubble]?
         /// The curve and reach sliders.
         var curve, reach: Double?
+        /// 2 from when the one-thumb sweep began to move where it's dragged; missing before.
+        var version: Int?
     }
 
     private struct SavedBubble: Codable {
@@ -58,7 +60,10 @@ enum Arrangements {
         let defaults = UserDefaults.standard
         guard let data = defaults.data(forKey: key(p, wide)) ?? defaults.data(forKey: "arrangement.\(p)"),
               let s = try? JSONDecoder().decode(Saved.self, from: data) else { return nil }
-        return Arrangement(scale: s.scale, dx: s.dx, dy: s.dy, gap: s.gap, trackpad: s.trackpad, width: s.width, fan: s.fan, joinSpace: s.joinSpace,
+        // Saved before the sweep moved with a drag, its offsets were left over from a flat
+        // board and did nothing; now they'd throw the sweep across the glass. Start it unmoved.
+        let fresh = (s.version ?? 1) >= 2
+        return Arrangement(scale: s.scale, dx: fresh ? s.dx : 0, dy: fresh ? s.dy : 0, gap: s.gap, trackpad: s.trackpad, width: s.width, fan: s.fan, joinSpace: s.joinSpace,
                            stick: s.stick, stickX: s.stickX, stickY: s.stickY,
                            tileAbove: tile(s.tiles?["above"]), tileBelow: tile(s.tiles?["below"]),
                            tileLeft: tile(s.tiles?["left"]), tileRight: tile(s.tiles?["right"]),
@@ -86,7 +91,7 @@ enum Arrangements {
                       mode: a.mode.map { "\($0)" }, height: a.height,
                       leftHand: a.leftHand,
                       bubbles: a.bubbles.map { SavedBubble(fingers: $0.fingers, mods: $0.mods, x: $0.x, y: $0.y) },
-                      curve: a.curve, reach: a.reach)
+                      curve: a.curve, reach: a.reach, version: 2)
         UserDefaults.standard.set(try? JSONEncoder().encode(s), forKey: key(p, wide))
     }
 
@@ -296,10 +301,21 @@ extension Arrangement {
     }
 
     /// `kind` put first in `spot` (out of anywhere else in it); a full spot loses its last piece.
+    /// A row of buttons (Touch Bar, media...) is in one place at a time: put somewhere new, it
+    /// leaves the spot it was in. (Trackpads can be in as many as you like.)
     func adding(_ kind: TileKind, to spot: SpotKind) -> Arrangement {
-        let rest = stack(spot).filter { $0 != .empty && $0 != kind }
+        var a = self
+        if kind != .trackpad && kind != .empty {
+            for other in [SpotKind.above, .below, .left, .right, .between] where other != spot {
+                let kept = a.stack(other).filter { $0 != kind }
+                if kept.count != a.stack(other).count {
+                    a = a.with(other, first: kept.first, then: Array(kept.dropFirst()))
+                }
+            }
+        }
+        let rest = a.stack(spot).filter { $0 != .empty && $0 != kind }
         let list = Array(([kind] + rest).prefix(Arrangement.piecesPerSpot))
-        return with(spot, first: list.first, then: Array(list.dropFirst()))
+        return a.with(spot, first: list.first, then: Array(list.dropFirst()))
     }
 
     /// Piece `index` of `spot` taken out. `shown` is what's on screen there, used when the spot

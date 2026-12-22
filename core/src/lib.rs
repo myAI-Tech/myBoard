@@ -19,6 +19,7 @@
 //! | [`input`]    | the touch reducer: (state, touch) -> (new state, messages to send)   |
 //! | [`rearpad`]  | the open Duo's back screen as a trackpad: taps, scrolls, swipes      |
 //! | [`gestures`] | reads `style/gestures.toml`: what each two-handed spread does        |
+//! | [`rules`]    | the layout rules every arranged screen must keep, and their check     |
 //! | [`glide`]    | swipe typing: a slide across the letters -> the word, on the device  |
 //! | [`protocol`] | the wire format between phone and host, as bytes                     |
 //! | [`pairing`]  | 6-digit code -> a strong key both ends keep (SPAKE2)                 |
@@ -52,6 +53,7 @@ pub mod privacy;
 pub mod protocol;
 pub mod reach;
 pub mod rearpad;
+pub mod rules;
 pub mod session;
 pub mod theme;
 pub mod tiles;

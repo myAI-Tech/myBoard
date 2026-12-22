@@ -225,10 +225,24 @@ pub fn place(
         Some(k) => clear_of(r, k).filter(|r| r.width >= pitch * 0.5 && r.height >= pitch * 0.5),
         None => Some(r),
     };
+    // A row of buttons shows once: if it was saved in two spots, the first spot keeps it.
+    let mut seen: Vec<Tile> = Vec::new();
     spots
         .iter()
         .flat_map(|&(spot, rect)| {
-            let chosen: Vec<Tile> = chosen.stack(spot).into_iter().flatten().collect();
+            let chosen: Vec<Tile> = chosen
+                .stack(spot)
+                .into_iter()
+                .flatten()
+                .filter(|&t| {
+                    let row = !matches!(t, Tile::Trackpad | Tile::Empty);
+                    let again = row && seen.contains(&t);
+                    if row {
+                        seen.push(t);
+                    }
+                    !again
+                })
+                .collect();
             let pieces = if chosen.is_empty() { vec![default] } else { chosen };
             let mut placed = Vec::new();
             let mut rest = Some(rect);
@@ -501,7 +515,8 @@ fn grid(n: usize, rect: Rect, pitch: f64) -> Option<Grid> {
         let (c, r) = (cols as f64, rows as f64);
         (((inner.width - gap * (c - 1.0)) / c).min(pitch * 1.5), ((inner.height - gap * (r - 1.0)) / r).min(pitch))
     };
-    let small = pitch * SMALLEST;
+    // (Never under the rules' smallest button, however small the keys: `rules::SMALLEST_BUTTON`.)
+    let small = (pitch * SMALLEST).max(crate::rules::SMALLEST_BUTTON);
     // Every shape that holds all `n`; the biggest buttons (by their smaller side) win, and
     // between two as big, the smaller block (more glass left for the trackpad).
     let block = |cols: usize, rows: usize, (w, h): (f64, f64)| (cols as f64 * (w + gap)) * (rows as f64 * (h + gap));

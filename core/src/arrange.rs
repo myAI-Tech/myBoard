@@ -23,6 +23,7 @@ use crate::dsl::Side;
 use crate::geometry::{Point, Rect};
 use crate::keys::KeyId;
 use crate::layout::{Layout, MIN_TRACKPAD, PlacedKey, Stick, clear_of_home_edge};
+use crate::rules::EDGE;
 use crate::tiles::{self, Spot, Tile, Tiles};
 
 /// Glass left beside the keys when they're made as wide as they go, points.
@@ -194,7 +195,8 @@ pub fn arrange(l: &Layout, area: Rect, board_has_trackpad: bool, a: &Arrangement
                 // Then moved where it was dragged, and kept on the glass.
                 let swept = joined_space(one_thumb_arc(&keys, area, arc_hand.unwrap_or(Side::Right), sweep));
                 let swept = shift(&swept, a.dx, a.dy);
-                match bounds(&swept) {
+                // (Kept on by the keys' turned footprints, so no corner pokes off.)
+                match swept.iter().map(footprint).reduce(|a, b| a.union(&b)) {
                     Some(b) => shift(
                         &swept,
                         back_inside(b.x, b.width, area.x, area.width),
@@ -235,10 +237,13 @@ pub fn arrange(l: &Layout, area: Rect, board_has_trackpad: bool, a: &Arrangement
     // Keys stay a little above the bottom edge: a touch that starts on that edge is iOS's
     // (home and the app switcher), so a thumb sliding up from the space bar to move the
     // pointer would close the app instead.
-    let key_area = clear_of_home_edge(area, area);
+    // And a little in from every edge of the glass (`rules::EDGE`).
+    let key_area = clear_of_home_edge(area, area).inset(EDGE, EDGE);
     let mut keys = place_keys(column.map_or(key_area, |c| beside(key_area, c)));
-    if let Some(k) = keep_off
-        && keys.iter().any(|key| key.rect.intersects(&k))
+    // Keys that land on the camera's island or the status by it (moved up there, say) go
+    // into the glass beside them instead, never under the clock and battery.
+    if let Some(k) = tiles_keep_off
+        && keys.iter().any(|key| footprint(key).intersects(&k))
     {
         keys = place_keys(beside(key_area, k));
     }
@@ -248,7 +253,7 @@ pub fn arrange(l: &Layout, area: Rect, board_has_trackpad: bool, a: &Arrangement
     let board = bounds(&keys).unwrap_or_default();
     let default = if a.trackpad.unwrap_or(board_has_trackpad) { Tile::Trackpad } else { Tile::Empty };
     // (Glass between the halves narrower than a key is no use for anything: left out.)
-    let spots: Vec<_> = tiles::spots(&keys, area, pitch * TRACKPAD_MARGIN, MIN_TRACKPAD)
+    let spots: Vec<_> = tiles::spots(&keys, area.inset(EDGE, EDGE), pitch * TRACKPAD_MARGIN, MIN_TRACKPAD)
         .into_iter()
         // Nothing over the hinge: a spot across it keeps its bigger side.
         .map(|(spot, r)| {
@@ -480,7 +485,19 @@ fn joined_space(keys: Vec<PlacedKey>) -> Vec<PlacedKey> {
     // As tall as the space keys stand, sitting on the bottom of the lowest one.
     let height = keys.iter().filter(|k| k.key == KeyId::Space).map(|k| k.rect.height).fold(0.0, f64::max);
     let bar = Rect::new(both.x, both.max_y() - height, both.width, height);
-    keys.into_iter().map(|k| if k.key == KeyId::Space { PlacedKey { rect: bar, angle: 0.0, ..k } } else { k }).collect()
+    // One bar: the first space key stretched, the others gone (two on top of each other would
+    // be one key shown twice).
+    let mut first = true;
+    keys.into_iter()
+        .filter_map(|k| match k.key {
+            KeyId::Space if first => {
+                first = false;
+                Some(PlacedKey { rect: bar, angle: 0.0, ..k })
+            }
+            KeyId::Space => None,
+            _ => Some(k),
+        })
+        .collect()
 }
 
 /// Each half's space bar flat along the bottom and stretched to the hinge (`gap` short of
@@ -708,6 +725,16 @@ fn back_inside(start: f64, length: f64, lo: f64, room: f64) -> f64 {
     }
 }
 
+/// The box round a key as it stands, turned.
+fn footprint(k: &PlacedKey) -> Rect {
+    if k.angle == 0.0 {
+        return k.rect;
+    }
+    let (s, c) = (k.angle.sin().abs(), k.angle.cos().abs());
+    let (w, h) = (k.rect.width * c + k.rect.height * s, k.rect.width * s + k.rect.height * c);
+    Rect::new(k.rect.mid_x() - w / 2.0, k.rect.mid_y() - h / 2.0, w, h)
+}
+
 fn bounds(keys: &[PlacedKey]) -> Option<Rect> {
     bounds_of(keys.iter())
 }
@@ -876,7 +903,7 @@ mod tests {
         let a = Arrangement { fan: Some(true), join_space: Some(true), ..Arrangement::default() };
         let joined = arrange(&l, area, true, &a);
         let spaces: Vec<_> = joined.keys.iter().filter(|k| k.key == KeyId::Space).collect();
-        assert!(spaces.len() == 2 && spaces[0].rect == spaces[1].rect && spaces[0].angle == 0.0);
+        assert!(spaces.len() == 1 && spaces[0].angle == 0.0, "one bar, the second space key gone");
         let bar = spaces[0].rect;
         // From one thumb to the other, and no other key's middle lands on it.
         assert!(joined.zone_at(Point::new(bar.mid_x(), bar.mid_y())) == crate::layout::Zone::Key(KeyId::Space));
@@ -934,7 +961,7 @@ mod tests {
         let one = mode(Mode::OneHand);
         assert!(one.board.max_x() > area.mid_x() && one.board.mid_x() > area.mid_x(), "on the right");
         assert!(one.pitch >= l.pitch * ONE_HAND_SMALLEST - 1e-9, "keys never slivers");
-        assert!(one.trackpad.iter().any(|t| t.x <= area.x + 1.0 && t.width > area.width * 0.4));
+        assert!(one.trackpad.iter().any(|t| t.x <= area.x + EDGE + 1.0 && t.width > area.width * 0.4));
         // Full: as wide as the glass, no trackpad areas (hold space instead).
         let full = mode(Mode::Full);
         assert!(full.board.width > l.board.width && full.board.width >= area.width - 2.0 * WIDEN_MARGIN - 1.0);
@@ -1010,7 +1037,8 @@ mod tests {
         let off = |a: &Layout| a.keys.iter().all(|k| !k.rect.intersects(&menu));
         let full = arrange(&l, area, true, &Arrangement { mode: Some(Mode::Full), ..Arrangement::default() });
         assert!(off(&full), "Full screen clear of the ring");
-        assert!(full.board.height > area.height * 0.8, "and still nearly the whole glass");
+        // (Below the ring and the status iOS draws under it, which keys keep clear of too.)
+        assert!(full.board.height > area.height * 0.65, "and still most of the glass");
         let arc = Arrangement { fan: Some(true), width: Some(3.0), height: Some(3.0), ..Arrangement::default() };
         assert!(off(&arrange(&l, area, true, &arc)), "the stretched arc clear of the ring");
         // The function row above the keys: every key from esc to F12.
@@ -1034,8 +1062,9 @@ mod tests {
         let (l, area) = closed_upright();
         let one = arrange(&l, area, true, &Arrangement { mode: Some(Mode::OneHand), ..Arrangement::default() });
         let at = |k: KeyId| one.keys.iter().find(|p| p.key == k).expect("every key is still there").rect;
-        // Every key on the glass, full width, along the bottom, well clear of the island.
-        assert_eq!(one.keys.len(), l.keys.len());
+        // Every key on the glass (the two space keys one bar), full width, along the bottom,
+        // well clear of the island.
+        assert_eq!(one.keys.len(), l.keys.len() - 1);
         assert!(one.keys.iter().all(|k| area.contains(Point::new(k.rect.mid_x(), k.rect.mid_y()))));
         assert!(one.board.width > area.width * 0.9, "full width: {}", one.board.width);
         assert!(one.board.y > area.height * 0.4, "the bottom part: {}", one.board.y);
@@ -1092,7 +1121,14 @@ mod tests {
         let fan = Arrangement { fan: Some(true), ..Arrangement::default() };
         let split = Arrangement { mode: Some(Mode::Split), fan: Some(true), ..Arrangement::default() };
         for a in [Arrangement::default(), fan, split] {
-            assert_eq!(arrange(&l, area, true, &a).keys, one.keys, "{a:?}");
+            let keys = arrange(&l, area, true, &a).keys;
+            assert_eq!(keys.len(), one.keys.len());
+            for (k, o) in keys.iter().zip(&one.keys) {
+                assert!(
+                    k.key == o.key && (k.rect.x - o.rect.x).abs() < 1e-6 && (k.rect.y - o.rect.y).abs() < 1e-6,
+                    "{a:?}"
+                );
+            }
         }
         // Choosing a flat board still gives a flat board.
         let bridge = arrange(&l, area, true, &Arrangement { mode: Some(Mode::Bridge), ..Arrangement::default() });

@@ -61,6 +61,7 @@ built for iOS and its Swift API), `shells/ios/myBoard.xcodeproj` (from `project.
 | `rearpad` | the open Duo's back screen as a trackpad: taps, scrolls, swipes, spreads |
 | `gestures` | what each two-handed spread does (from `style/gestures.toml`) |
 | `holds` | hold keys: Sym for emoji, Q for the next style, W and O yours; their corner colours and legend |
+| `rules` | the layout rules every arranged screen keeps, and `check` (see docs/LAYOUT_RULES.md) |
 | `glide` | swipe typing: a slide across the letters -> the word it spells, matched on the device against `style/words/en.txt` |
 | `protocol` | the wire format: each message as bytes |
 | `pairing` | the 6-digit code -> a strong shared key (SPAKE2) |
@@ -75,6 +76,7 @@ built for iOS and its Swift API), `shells/ios/myBoard.xcodeproj` (from `project.
 |---|---|
 | [`docs/STYLE_GUIDE.md`](docs/STYLE_GUIDE.md) | the look (colours, type, sizes, icon), how it behaves, how we write, and the code rules |
 | [`docs/COMPONENTS.md`](docs/COMPONENTS.md) | every on-screen piece: what it is, where it's decided, where it's drawn, how it fits each screen |
+| [`docs/LAYOUT_RULES.md`](docs/LAYOUT_RULES.md) | the rules every screen follows (on the glass, clear of the system, once, apart, big enough, keys first; one place for the menu), where each is kept, and the preview tool that draws any case |
 | [`docs/FEATURES.md`](docs/FEATURES.md) | what myBoard does, by tier (Free and Pro): ready, in testing and planned; written for the project pages |
 | [`docs/MYAI_UI.md`](docs/MYAI_UI.md) | how myBoard fits the myAI UI library: shared tokens, what stays native, overflow and motion |
 | [`docs/HOW_IT_STAYS_PRIVATE.md`](docs/HOW_IT_STAYS_PRIVATE.md) | pairing, encryption and the wire format, in plain words |
